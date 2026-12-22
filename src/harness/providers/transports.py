@@ -86,6 +86,15 @@ async def _stream_sse_lines(
             except asyncio.QueueFull:
                 pass
 
+        def _send(item: Any) -> bool:
+            if loop.is_closed():
+                return False
+            try:
+                loop.call_soon_threadsafe(_put, item)
+                return True
+            except RuntimeError:
+                return False
+
         def _worker() -> None:
             req = urllib.request.Request(
                 url,
@@ -97,11 +106,12 @@ async def _stream_sse_lines(
                 with urllib.request.urlopen(req, timeout=timeout) as resp:
                     for raw in resp:
                         line = raw.decode("utf-8", errors="replace").rstrip("\r\n")
-                        loop.call_soon_threadsafe(_put, line)
+                        if not _send(line):
+                            return
             except Exception as exc:
-                loop.call_soon_threadsafe(_put, exc)
+                _send(exc)
             finally:
-                loop.call_soon_threadsafe(_put, _SENTINEL)
+                _send(_SENTINEL)
 
         threading.Thread(target=_worker, daemon=True).start()
 
