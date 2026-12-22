@@ -1,0 +1,86 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "microharness"
+version = "0.1.0"
+description = "Developer Experimental Preview: ultra-lightweight, zero-dependency Python agent runtime with 225+ built-in providers, L0-L4 SQLite memory, non-blocking swarm delegation, hot-reload extensibility, Mirage image pipeline, SSE streaming, and a zero-dep TypeScript TUI."
+readme = "README.md"
+license = { file = "LICENSE" }
+requires-python = ">=3.11"
+authors = [
+    { name = "TrixSec" },
+]
+keywords = [
+    "ai",
+    "agents",
+    "llm",
+    "runtime",
+    "harness",
+    "swarm",
+    "mcp",
+    "sse",
+    "sqlite",
+    "tui",
+]
+classifiers = [
+    "Development Status :: 3 - Alpha",
+    "Intended Audience :: Developers",
+    "License :: OSI Approved :: MIT License",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Programming Language :: Python :: 3.14",
+    "Topic :: Scientific/Engineering :: Artificial Intelligence",
+    "Topic :: Software Development :: Libraries :: Application Frameworks",
+]
+dependencies = []
+
+[project.urls]
+Homepage = "https://github.com/micro-harness/micro-harness"
+Repository = "https://github.com/micro-harness/micro-harness"
+Documentation = "https://github.com/micro-harness/micro-harness/blob/main/REFERENCE.md"
+Issues = "https://github.com/micro-harness/micro-harness/issues"
+
+[project.optional-dependencies]
+httpx = ["httpx>=0.27"]
+openai = ["openai>=1.0"]
+anthropic = ["anthropic>=0.40"]
+google = ["google-genai>=1.0"]
+mcp = ["mcp>=1.0"]
+server = ["starlette>=0.40", "uvicorn>=0.30"]
+postgres = ["asyncpg>=0.29"]
+vector = ["numpy>=1.26"]
+graph = ["networkx>=3.0"]
+distributed = ["redis>=5.0"]
+dev = ["pytest>=8", "pytest-asyncio>=0.24", "ruff>=0.6"]
+all = [
+    "httpx>=0.27",
+    "openai>=1.0",
+    "anthropic>=0.40",
+    "google-genai>=1.0",
+    "mcp>=1.0",
+    "starlette>=0.40",
+    "uvicorn>=0.30",
+]
+
+[project.scripts]
+micro-harness = "harness.cli:main"
+micro-harness-server = "harness.server:main"
+micro-harness-tui = "harness.tui:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.setuptools.package-data]
+"harness.providers" = ["catalog.json"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+asyncio_mode = "auto"
+
+[tool.ruff]
+line-length = 120
+target-version = "py311"

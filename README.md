@@ -1,0 +1,238 @@
+# microharness v0.1.0 — Developer Experimental Preview
+
+> **WARNING — Developer Experimental Preview (Breaking Changes Expected):** `v0.1.0` is an early experimental release focused on the **Python agent harness** and the **zero-dependency TypeScript TUI**. Public Python APIs, REST/SSE event schemas, SQLite storage layout, tool signatures, and CLI flags may introduce breaking changes without prior deprecation before `v1.0.0`.
+
+Ultra-lightweight, zero-dependency Python agent runtime with 225+ built-in providers, L0-L4 SQLite memory, non-blocking fork/join swarm delegation with automatic steering, live hot-reload extensibility, Mirage image perception, self-learning user adaptation, SSE/REST streaming, and a zero-dependency TypeScript TUI.
+
+[![Python](https://img.shields.io/badge/python-3.11%2B-blue.svg)](https://www.python.org/)
+[![Dependencies](https://img.shields.io/badge/runtime%20deps-0-brightgreen.svg)](#minimum-and-peak-system-requirements)
+[![Version: v0.1.0](https://img.shields.io/badge/version-v0.1.0-purple.svg)](pyproject.toml)
+[![License: MIT](https://img.shields.io/badge/license-MIT-yellow.svg)](LICENSE)
+[![Stars](https://img.shields.io/github/stars/micro-harness/micro-harness?style=social)](https://github.com/micro-harness/micro-harness)
+[![Views](https://hits.sh/github.com/micro-harness/micro-harness.svg?label=views&color=555555)](https://hits.sh/github.com/micro-harness/micro-harness/)
+
+---
+
+## Highlights
+
+- **Zero required dependencies**: Pure Python stdlib core (`dependencies = []`). Node.js `22+` optional for the zero-`node_modules` TypeScript TUI.
+- **225 built-in providers / 1,708 models**: Lazy `O(1)` catalog loader with OpenAI-compatible, native Anthropic, and native Google transports.
+- **20 built-in tools**: Files (`read_file`, `write_file`, `edit_file`, `glob_files`, `grep_text`), shell (`run_shell`), web (`web_fetch`), planning/goals (`todo_write`, `todo_read`, `update_goal`, `get_goal`), async delegation (`spawn_subagent`, `check_subagent`, `wait_for_subagent`), and extension management (`install_plugin`, `toggle_plugin`, `list_plugins`, `install_mcp`, `toggle_mcp`, `list_mcps`).
+- **Non-blocking swarm delegation + automatic steering**: Parents fork child agents asynchronously, keep working in parallel, and receive early or post-turn `<subagent_completion>` injections automatically via `agent/pre-step`.
+- **Open-ended hot-reload**: Modify `SOUL.md`, `personality.yaml`, any `src/harness/**/*.py` module, or drop a plugin into `<storage>/hot_plugins/*.py` (`register_tool`, `register_route`, `plugins.hook`, `event_bus`) with zero server restart.
+- **Universal plugin & MCP installer**: Install from any GitHub URL across Claude Code (`.claude-plugin/plugin.json`), Codex (`.codex-plugin/plugin.json`), Antigravity (`plugin.json`), or generic `SKILL.md` / `.mcp.json` layouts.
+- **Decoupled identity & self-learning adaptation**: `SOUL.md` + `personality.yaml` (with swarm role overlays) plus `UserAdaptationEngine`, which adapts tone, verbosity, reasoning style, and domain depth after 2+ turns with zero extra LLM calls.
+- **Mirage image perception pipeline**: Content-addressed SHA-256 `image_id` SQLite cache with automatic routing (`ON` forces Mirage, `AUTO` routes direct to vision models or falls back to Mirage for non-vision models).
+- **L0-L4 hierarchical SQLite memory**: WAL + FTS5 + bounded BFS knowledge graph + temporal validity + forgetting + JSONL export/import.
+- **OpenCode-style TypeScript TUI**: 24-bit theme palettes, multi-tab session bar, centered welcome screen, anchored `/` command popup, collapsible `Thought`/`Tools`/`Context`, `/models` & `/providers`, media explorer, and `Settings` toggles.
+
+---
+
+## Architecture
+
+```mermaid
+flowchart TB
+    subgraph Clients["Clients & Interfaces"]
+        Py["Python SDK"]
+        TUI["TypeScript TUI (Zero Deps)"]
+        Web["Web UI / SSE Clients"]
+    end
+
+    subgraph Server["SSEServer (REST + SSE)"]
+        API["16 REST Routes + /events + /runs/stream"]
+        CustomRoutes["Hot-Plugged Custom Routes"]
+    end
+
+    subgraph Kernel["microharness Execution Kernel"]
+        RT["Runtime & Lifecycle"]
+        EB["EventBus (seq, replay, durable sink)"]
+        PH["PluginHost (agent/pre-step, tools/execute)"]
+        Loop["ReAct Execution Loop"]
+        Tools["ToolRegistry (20 built-in + custom)"]
+    end
+
+    subgraph Subsystems["Modular Subsystems"]
+        Mem["L0-L4 SQLite Memory (WAL + FTS5 + Graph)"]
+        Swarm["Swarm & SubagentDelegator (Auto-Steering)"]
+        Mirage["Mirage Image Pipeline (SHA-256 Cache)"]
+        Ext["ExtensionManager (Claude/Codex/AGY Plugins & MCPs)"]
+        Hot["HotReloader (Live Modules, Tools, Routes)"]
+        Soul["SOUL.md + personality.yaml + Adaptation"]
+        Res["ResourceRecorder (CPU, RSS, Peak Py, TTFT)"]
+    end
+
+    subgraph Providers["Model Catalog (225 Providers / 1,708 Models)"]
+        OAI["OpenAI-Compat"]
+        ANT["Anthropic Native"]
+        GGL["Google Native"]
+    end
+
+    Py --> RT
+    TUI <--> API
+    Web <--> API
+    API --> RT
+    CustomRoutes --> Hot
+    RT --> EB
+    RT --> PH
+    RT --> Loop
+    Loop --> Tools
+    RT --> Mem
+    RT --> Swarm
+    RT --> Mirage
+    RT --> Ext
+    RT --> Hot
+    RT --> Soul
+    EB --> Res
+    Loop --> OAI
+    Loop --> ANT
+    Loop --> GGL
+```
+
+### Key Architectural Invariants
+1. **Decoupled identity, runtime, and memory**: `Agent` (immutable definition), `Runtime` (execution kernel), and `MemoryManager` (persistent identity) can be swapped or scaled independently.
+2. **Reversible disposers everywhere**: Hooks, tools, routes, MCP mounts, and hot plugins all return a `() -> None` disposer so live reloads never leak state.
+3. **Bounded memory by default**: `EventBus` ring (`512`), `LogicalAgentRegistry` FIFO retention (`200`), `UserAdaptationEngine` bounded sets (`24` prefs / `12` corrections / `32` topics), and disk spill (`spill://`) above `16 KB`.
+4. **Zero-bloat cold import**: Top-level `harness/__init__.py` uses lazy `__getattr__` imports so `import harness` completes in `~8.5 ms` and `545 KB` peak Python heap.
+
+---
+
+## Quickstart
+
+### Install
+```powershell
+pip install -e .
+```
+
+### 1. Python SDK
+```python
+import asyncio
+from harness import Agent, DEFAULT_SYSTEM_PROMPT, Runtime
+
+async def main():
+    rt = Runtime(
+        storage="./.micro_harness_data",
+        enable_coding_tools=True,
+        enable_todo=True,
+        enable_web_tools=True,
+        enable_goal_tools=True,
+        enable_delegation=True,
+        enable_extensions=True,
+        enable_hot_reload=True,
+        enable_adaptation=True,
+    )
+    agent = Agent(
+        id="assistant",
+        model="nvidia:qwen/qwen4-35b-a3b",
+        instructions=DEFAULT_SYSTEM_PROMPT,
+    )
+    res = await rt.run(agent, "Inspect the repo and summarize its structure.")
+    print(res.output)
+    rt.close()
+
+asyncio.run(main())
+```
+
+### 2. SSE/REST Server + TypeScript TUI
+Terminal 1 (server):
+```powershell
+$env:PYTHONPATH="src"
+python -m harness.server --model nvidia:qwen/qwen4-35b-a3b --port 8765 --coding-tools
+```
+Terminal 2 (TypeScript TUI, zero `node_modules`):
+```powershell
+cd tui
+node --experimental-strip-types src/index.ts --url http://127.0.0.1:8765
+```
+
+### 3. Docker
+```powershell
+docker compose up --build -d
+curl http://127.0.0.1:8765/health
+```
+Or standalone:
+```powershell
+docker build -t microharness:latest .
+docker run --rm -p 8765:8765 --env-file .env -v microharness_data:/data microharness:latest
+```
+The image runs as a non-root `harness` user on `python:3.12-slim` with a built-in `/health` check and a `256 MB` memory limit in `docker-compose.yml`.
+
+---
+
+## How It Was Optimized
+
+Every optimization was guided by `benchmarks/resource_bench.py` and `tracemalloc` snapshots, with zero external profiling dependencies (`src/harness/core/resources.py` uses Windows `psapi.GetProcessMemoryInfo` / `kernel32.GetProcessTimes` and POSIX `/proc` / `resource`).
+
+### Optimization Passes
+
+1. **Lazy imports & `__slots__` dataclasses**:
+   - Deferred all heavy modules inside `harness/__init__.py` via `__getattr__`.
+   - Used `@dataclass(slots=True)` for `Message`, `ToolCall`, `ToolResult`, `StreamEvent`, `Usage`, `LogicalAgentState`, and `ResourceRecord`.
+   - Result: `2,000` logical swarm agents occupy just `789.4 KB` (`0.39 KB`/agent).
+2. **SQLite WAL batching & memory PRAGMAs (Run 17)**:
+   - Enabled `PRAGMA journal_mode = WAL; PRAGMA synchronous = NORMAL; PRAGMA temp_store = MEMORY; PRAGMA cache_size = -16384;`.
+   - Added reentrant `with mm.batch():` transaction coalescing (`_maybe_commit()`).
+   - Result: `1,000` L1 appends dropped from `257.79 ms` -> `171.36 ms` unbatched, and **`21.49 ms` batched** (~`8x` faster).
+3. **Catalog cache deduplication & tool schema caching (Run 17)**:
+   - Popped parsed provider dicts out of `_RAW_CACHE` once loaded into `_PROFILE_CACHE` (eliminating duplicate dicts in RAM).
+   - Cached serialized OpenAI tool schemas in `ToolRegistry._schemas_cache` (invalidated only on register/dispose).
+   - Result: `catalog.load_10k_lookups` improved `82.37 ms` -> **`22.09 ms` (`3.7x` faster)**.
+4. **Eliminating empty JSON/dict churn in hot message paths (Run 19)**:
+   - `tracemalloc` profiling of `runtime.mock_100_turns` revealed `Message.from_dict()` and `json.loads("[]")` allocated ~75% of transient memory across 2,928 message instantiations.
+   - Skipped `json.dumps`/`json.loads` when `tool_calls` is empty (`"[]"`), built `Message(...)` directly in `recent_session_messages()`, and avoided copying empty `images`/`metadata` dicts.
+   - Lowered default `EventBus.max_event_history` from `2048` to `512` (4x smaller steady-state replay ring).
+   - Result: `runtime.mock_100_turns` trimmed peak Python heap to **`1,579.5 KB`** (`40.3 MB` total RSS incl. CPython) and `agent.run` to **`+48.0 KB` RSS Δ**.
+
+### Benchmark Progression (Run 16 -> Run 17 -> Run 19)
+
+| Benchmark | Run 16 Baseline (ms) | Run 17 Opt (ms) | Run 19 Peak Py (KB) | Notes |
+|---|---:|---:|---:|---|
+| `cold_import` | 22.05 | 8.50 | 545.1 | `+0.0%` after hot-reload, extensions & adaptation |
+| `catalog.load_10k_lookups` | 82.37 | 22.09 | 1,270.4 | 225 providers / 1,708 models |
+| `memory.l1_1000_appends` | 257.79 | 171.36 | 39.3 | Individual commits |
+| `memory.l1_1000_batched` | n/a | 21.49 | 33.5 | **8x faster** via `with mm.batch():` |
+| `memory.l2_500_inserts` | 206.99 | 94.98 | 32.0 | SQLite FTS5 |
+| `memory.l2_100_fts_queries` | 40.76 | 28.78 | 26.6 | Top-K BM25 |
+| `memory.l3_100_bfs_queries` | 73.79 | 42.50 | 31.9 | Bounded depth-2 BFS |
+| `swarm.spawn_2000_agents` | 38.53 | 22.52 | 789.4 | `~0.39 KB`/logical agent |
+| `runtime.mock_100_turns` | 536.87 | 282.06 | 1,579.5 | `~40.3 MB` total process RSS |
+
+Reproduce or check regressions anytime:
+```powershell
+python benchmarks/resource_bench.py --save benchmarks/baseline.json --markdown
+python benchmarks/resource_bench.py --compare benchmarks/baseline.json
+```
+
+---
+
+## Minimum and Peak System Requirements
+
+Because LLM inference runs via remote APIs, `microharness` is I/O-bound and runs comfortably on minimal hardware:
+
+| Tier | CPU | RAM | Storage | Notes |
+|---|---|---|---|---|
+| **Absolute Minimum** (server + headless CLI) | 1 vCPU (x64 / ARM64) | **128 MB** free (~40 MB RSS used) | **50 MB** | Raspberry Pi Zero 2 W, \$5 VPS, or micro container |
+| **Peak Harness Performance** (server + TS TUI + SQLite WAL + 10k logical swarm) | **2 vCPU** | **256 MB** free (512 MB total w/ Node.js TUI) | **200 MB** SSD | Keeps SQLite WAL cache (`16 MB`) fully resident with zero contention |
+| **With Local Offline Mirage** (optional local vision) | **4 cores** | **2-4 GB** | **2 GB** | Only required if using local `cactus.Mirage()` instead of API vision |
+
+Software: Python `3.11+` (core has zero pip deps). Node.js `22+` optional for the TypeScript TUI (`zero node_modules`).
+
+---
+
+## Documentation
+
+- [REFERENCE.md](REFERENCE.md) — Complete living manual of CLI flags, env vars, all 16 REST/SSE endpoints, 18 event types, `Runtime`/`Agent` params, 20 built-in tools, hot-reload plugin API, adaptation, and TUI shortcuts.
+- [cookbook.md](cookbook.md) — Step-by-step developer integration guide.
+- [benchmark.md](benchmark.md) — Full historical log of Runs 1-19.
+- [SOUL.md](SOUL.md) & [personality.yaml](personality.yaml) — Decoupled agent identity, voice, and per-role swarm overlays.
+
+---
+
+## Star History
+
+[![Star History Chart](https://api.star-history.com/svg?repos=micro-harness/micro-harness&type=Date)](https://star-history.com/#micro-harness/micro-harness&Date)
+
+---
+
+## License
+
+MIT License. Copyright (c) 2026 TrixSec. See [LICENSE](LICENSE).

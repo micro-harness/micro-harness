@@ -1,0 +1,19 @@
+{
+  "name": "@micro-harness/tui",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Production TypeScript terminal UI for micro-harness SSE/REST backend.",
+  "bin": {
+    "micro-harness-tui": "./dist/index.js"
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "start": "node --experimental-strip-types src/index.ts",
+    "test": "node --experimental-strip-types --test src/sse.test.ts"
+  },
+  "engines": {
+    "node": ">=22"
+  }
+}

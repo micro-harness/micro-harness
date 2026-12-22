@@ -1,0 +1,167 @@
+{
+  "env": {
+    "python": "3.14.0",
+    "platform": "Windows-11-10.0.26300-SP0",
+    "pid": 36440
+  },
+  "cold_import": {
+    "wall_ms": 22.15,
+    "cpu_ms": 15.62,
+    "rss_kb": 36216.0,
+    "rss_delta_kb": 0.0,
+    "peak_rss_kb": 36216.0,
+    "py_traced_kb": 463.1,
+    "py_peak_kb": 545.1
+  },
+  "metrics": {
+    "cold_import": {
+      "wall_ms": 22.15,
+      "cpu_ms": 15.62,
+      "rss_kb": 36216.0,
+      "rss_delta_kb": 0.0,
+      "peak_rss_kb": 36216.0,
+      "py_traced_kb": 463.1,
+      "py_peak_kb": 545.1
+    },
+    "catalog.load_10k_lookups": {
+      "wall_ms": 42.17,
+      "cpu_ms": 46.88,
+      "rss_kb": 33892.0,
+      "rss_delta_kb": 2280.0,
+      "peak_rss_kb": 33892.0,
+      "py_peak_kb": 1270.4,
+      "ttft_ms": 0.0,
+      "tokens_per_sec": 0.0
+    },
+    "memory.l1_1000_appends": {
+      "wall_ms": 337.8,
+      "cpu_ms": 234.38,
+      "rss_kb": 34800.0,
+      "rss_delta_kb": 360.0,
+      "peak_rss_kb": 34800.0,
+      "py_peak_kb": 39.3,
+      "ttft_ms": 0.0,
+      "tokens_per_sec": 0.0
+    },
+    "memory.l1_1000_batched": {
+      "wall_ms": 33.73,
+      "cpu_ms": 31.25,
+      "rss_kb": 35004.0,
+      "rss_delta_kb": 200.0,
+      "peak_rss_kb": 35004.0,
+      "py_peak_kb": 33.5,
+      "ttft_ms": 0.0,
+      "tokens_per_sec": 0.0
+    },
+    "memory.l2_500_inserts": {
+      "wall_ms": 160.64,
+      "cpu_ms": 109.38,
+      "rss_kb": 35380.0,
+      "rss_delta_kb": 376.0,
+      "peak_rss_kb": 35380.0,
+      "py_peak_kb": 32.0,
+      "ttft_ms": 0.0,
+      "tokens_per_sec": 0.0
+    },
+    "memory.l2_100_fts_queries": {
+      "wall_ms": 49.52,
+      "cpu_ms": 46.88,
+      "rss_kb": 35576.0,
+      "rss_delta_kb": 196.0,
+      "peak_rss_kb": 35576.0,
+      "py_peak_kb": 26.6,
+      "ttft_ms": 0.0,
+      "tokens_per_sec": 0.0
+    },
+    "memory.l3_100_bfs_queries": {
+      "wall_ms": 67.6,
+      "cpu_ms": 78.12,
+      "rss_kb": 35712.0,
+      "rss_delta_kb": 16.0,
+      "peak_rss_kb": 35712.0,
+      "py_peak_kb": 31.9,
+      "ttft_ms": 0.0,
+      "tokens_per_sec": 0.0
+    },
+    "tools.spill_100kb": {
+      "wall_ms": 2.71,
+      "cpu_ms": 0.0,
+      "rss_kb": 36204.0,
+      "rss_delta_kb": 336.0,
+      "peak_rss_kb": 36204.0,
+      "py_peak_kb": 333.8,
+      "ttft_ms": 0.0,
+      "tokens_per_sec": 0.0
+    },
+    "swarm.spawn_2000_agents": {
+      "wall_ms": 40.05,
+      "cpu_ms": 46.88,
+      "rss_kb": 36928.0,
+      "rss_delta_kb": 2016.0,
+      "peak_rss_kb": 36928.0,
+      "py_peak_kb": 789.4,
+      "ttft_ms": 0.0,
+      "tokens_per_sec": 0.0
+    },
+    "agent.run": {
+      "wall_ms": 1.73,
+      "cpu_ms": 0.0,
+      "rss_kb": 35924.0,
+      "rss_delta_kb": 48.0,
+      "peak_rss_kb": 36928.0,
+      "py_peak_kb": 158.9,
+      "ttft_ms": 0.56,
+      "tokens_per_sec": 1158.08
+    },
+    "runtime.mock_100_turns": {
+      "wall_ms": 399.89,
+      "cpu_ms": 312.5,
+      "rss_kb": 40328.0,
+      "rss_delta_kb": 4516.0,
+      "peak_rss_kb": 40328.0,
+      "py_peak_kb": 1579.5,
+      "ttft_ms": 0.0,
+      "tokens_per_sec": 0.0
+    }
+  },
+  "summary": {
+    "count": 109,
+    "wall_ms": {
+      "avg": 12.57,
+      "p50": 1.93,
+      "p95": 42.17,
+      "max": 399.89
+    },
+    "cpu_ms": {
+      "avg": 10.03,
+      "total": 1093.75,
+      "max": 312.5
+    },
+    "rss_kb": {
+      "last": 40328.0,
+      "max": 40328.0,
+      "peak_working_set": 40328.0
+    },
+    "ttft_ms_avg": 0.99,
+    "tokens_per_sec_avg": 994.65,
+    "total_tokens": 600,
+    "total_tool_calls": 0
+  },
+  "markdown": "| Benchmark | Wall (ms) | CPU (ms) | RSS (KB) | RSS \u0394 (KB) | Peak Py (KB) | TTFT (ms) | Tok/s |\n|---|---:|---:|---:|---:|---:|---:|---:|\n| `cold_import` | 22.15 | 15.62 | 36216.0 | +0.0 | 545.1 | 0.0 | 0.0 |\n| `catalog.load_10k_lookups` | 42.17 | 46.88 | 33892.0 | +2280.0 | 1270.4 | 0.0 | 0.0 |\n| `memory.l1_1000_appends` | 337.80 | 234.38 | 34800.0 | +360.0 | 39.3 | 0.0 | 0.0 |\n| `memory.l1_1000_batched` | 33.73 | 31.25 | 35004.0 | +200.0 | 33.5 | 0.0 | 0.0 |\n| `memory.l2_500_inserts` | 160.64 | 109.38 | 35380.0 | +376.0 | 32.0 | 0.0 | 0.0 |\n| `memory.l2_100_fts_queries` | 49.52 | 46.88 | 35576.0 | +196.0 | 26.6 | 0.0 | 0.0 |\n| `memory.l3_100_bfs_queries` | 67.60 | 78.12 | 35712.0 | +16.0 | 31.9 | 0.0 | 0.0 |\n| `tools.spill_100kb` | 2.71 | 0.00 | 36204.0 | +336.0 | 333.8 | 0.0 | 0.0 |\n| `swarm.spawn_2000_agents` | 40.05 | 46.88 | 36928.0 | +2016.0 | 789.4 | 0.0 | 0.0 |\n| `agent.run` | 1.73 | 0.00 | 35924.0 | +48.0 | 158.9 | 0.6 | 1158.1 |\n| `runtime.mock_100_turns` | 399.89 | 312.50 | 40328.0 | +4516.0 | 1579.5 | 0.0 | 0.0 |",
+  "process_end": {
+    "wall_ms": 807778131.603,
+    "cpu_user_ms": 937.5,
+    "cpu_system_ms": 468.75,
+    "cpu_total_ms": 1406.25,
+    "rss_bytes": 41803776,
+    "peak_rss_bytes": 42749952,
+    "py_traced_bytes": 0,
+    "py_peak_bytes": 0,
+    "gc_counts": [
+      1346,
+      0,
+      0
+    ],
+    "timestamp": 1797888038.762735
+  }
+}

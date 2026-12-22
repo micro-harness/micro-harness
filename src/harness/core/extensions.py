@@ -1,0 +1,363 @@
+# Copyright (c) 2026 TrixSec
+# Licensed under the MIT License. See LICENSE file for details.
+# File: harness/core/extensions.py - Zero-dependency plugin & MCP installer/manager for `micro-harness`.
+
+"""Zero-dependency plugin & MCP installer/manager for `micro-harness`.
+
+Supports installing plugins from GitHub URLs (or local paths) across formats:
+- Claude Code (`.claude-plugin/plugin.json`)
+- Codex (`.codex-plugin/plugin.json`)
+- Antigravity (`plugin.json`, `skills/`, `.mcp.json`)
+- Generic MCP / skill repositories (`mcp.json`, `.mcp.json`, `SKILL.md`)
+
+Persists installed plugins and MCP servers with per-item `enabled` toggles in
+`<storage>/extensions.json`. Zero external runtime dependencies.
+"""
+
+from __future__ import annotations
+
+from dataclasses import asdict, dataclass, field
+import json
+import pathlib
+import re
+import shutil
+import subprocess
+from typing import Any
+
+from ..tools.base import ToolSpec, tool as make_tool
+
+
+@dataclass(slots=True)
+class PluginRecord:
+    name: str
+    source: str
+    path: str
+    format: str = "generic"  # claude-code | codex | antigravity | generic
+    enabled: bool = True
+    version: str = ""
+    description: str = ""
+    skills: list[str] = field(default_factory=list)
+    mcp_servers: list[str] = field(default_factory=list)
+
+    def to_dict(self) -> dict[str, Any]:
+        return asdict(self)
+
+
+@dataclass(slots=True)
+class McpServerRecord:
+    name: str
+    source: str = ""
+    transport: str = "stdio"  # stdio | http | sse
+    command: str = ""
+    args: list[str] = field(default_factory=list)
+    url: str = ""
+    env: dict[str, str] = field(default_factory=dict)
+    plugin: str = ""
+    enabled: bool = True
+
+    def to_dict(self) -> dict[str, Any]:
+        return asdict(self)
+
+
+_GITHUB_RE = re.compile(
+    r"^(?:https?://github\.com/|git@github\.com:)?([A-Za-z0-9_.-]+)/([A-Za-z0-9_.-]+?)(?:\.git)?(?:/tree/([^/]+)(?:/(.*))?)?/?$"
+)
+
+
+def parse_github_url(raw: str) -> tuple[str, str, str, str]:
+    """Return (clone_url, repo_name, branch, subdir) from a GitHub URL or `owner/repo`."""
+    s = raw.strip()
+    m = _GITHUB_RE.match(s)
+    if not m:
+        raise ValueError(f"Unsupported GitHub URL: {raw!r}")
+    owner, repo, branch, subdir = m.group(1), m.group(2), m.group(3) or "", (m.group(4) or "").strip("/")
+    return f"https://github.com/{owner}/{repo}.git", repo, branch, subdir
+
+
+def detect_plugin_manifest(root: pathlib.Path) -> dict[str, Any]:
+    """Auto-detect Claude Code, Codex, Antigravity, or generic plugin layout."""
+    candidates = [
+        ("claude-code", root / ".claude-plugin" / "plugin.json"),
+        ("codex", root / ".codex-plugin" / "plugin.json"),
+        ("antigravity", root / "plugin.json"),
+    ]
+    fmt = "generic"
+    manifest: dict[str, Any] = {}
+    for kind, path in candidates:
+        if path.is_file():
+            fmt = kind
+            try:
+                manifest = json.loads(path.read_text(encoding="utf-8"))
+            except Exception:
+                manifest = {}
+            break
+
+    skills: list[str] = []
+    for sp in sorted(root.rglob("SKILL.md")):
+        if sp.parent == root:
+            skills.append(root.name)
+        else:
+            skills.append(sp.parent.name)
+    skills = list(dict.fromkeys(skills))[:50]
+
+    mcp_configs: dict[str, dict[str, Any]] = {}
+    for mcp_path in (root / ".mcp.json", root / "mcp.json", root / ".claude-plugin" / "mcp.json"):
+        if mcp_path.is_file():
+            try:
+                raw = json.loads(mcp_path.read_text(encoding="utf-8"))
+                servers = raw.get("mcpServers", raw) if isinstance(raw, dict) else {}
+                if isinstance(servers, dict):
+                    for name, cfg in servers.items():
+                        if isinstance(cfg, dict):
+                            mcp_configs[str(name)] = cfg
+            except Exception:
+                pass
+
+    inline_mcp = manifest.get("mcpServers") if isinstance(manifest, dict) else None
+    if isinstance(inline_mcp, dict):
+        for name, cfg in inline_mcp.items():
+            if isinstance(cfg, dict):
+                mcp_configs.setdefault(str(name), cfg)
+
+    return {
+        "format": fmt,
+        "name": str(manifest.get("name") or root.name),
+        "version": str(manifest.get("version") or ""),
+        "description": str(manifest.get("description") or ""),
+        "skills": skills,
+        "mcp_configs": mcp_configs,
+    }
+
+
+class ExtensionManager:
+    """Manages installed plugins and MCP servers with persistent enable/disable toggles."""
+
+    def __init__(self, storage_dir: str | pathlib.Path | None = None) -> None:
+        self._base = pathlib.Path(storage_dir) if storage_dir else None
+        self._plugins_dir = (self._base / "plugins") if self._base else None
+        self._state_file = (self._base / "extensions.json") if self._base else None
+        self.plugins: dict[str, PluginRecord] = {}
+        self.mcps: dict[str, McpServerRecord] = {}
+        self._load()
+
+    def _load(self) -> None:
+        if self._state_file is None or not self._state_file.is_file():
+            return
+        try:
+            raw = json.loads(self._state_file.read_text(encoding="utf-8"))
+        except Exception:
+            return
+        for item in raw.get("plugins", []):
+            if isinstance(item, dict) and item.get("name"):
+                rec = PluginRecord(**{k: v for k, v in item.items() if k in PluginRecord.__slots__})
+                self.plugins[rec.name] = rec
+        for item in raw.get("mcps", []):
+            if isinstance(item, dict) and item.get("name"):
+                rec = McpServerRecord(**{k: v for k, v in item.items() if k in McpServerRecord.__slots__})
+                self.mcps[rec.name] = rec
+
+    def _save(self) -> None:
+        if self._state_file is None:
+            return
+        self._state_file.parent.mkdir(parents=True, exist_ok=True)
+        payload = {
+            "plugins": [p.to_dict() for p in self.plugins.values()],
+            "mcps": [m.to_dict() for m in self.mcps.values()],
+        }
+        self._state_file.write_text(json.dumps(payload, indent=2), encoding="utf-8")
+
+    def snapshot(self) -> dict[str, Any]:
+        return {
+            "plugins": [p.to_dict() for p in self.plugins.values()],
+            "mcps": [m.to_dict() for m in self.mcps.values()],
+        }
+
+    def install_plugin(self, source: str, *, name: str = "") -> PluginRecord:
+        """Install a plugin from a GitHub URL or existing local directory."""
+        src = source.strip()
+        local_src = pathlib.Path(src)
+        subdir = ""
+        if local_src.is_dir():
+            repo_name = local_src.name
+            target = local_src.resolve()
+        else:
+            clone_url, repo_name, branch, subdir = parse_github_url(src)
+            if self._plugins_dir is None:
+                raise RuntimeError("Persistent storage directory required to clone GitHub plugins.")
+            self._plugins_dir.mkdir(parents=True, exist_ok=True)
+            dest_name = name.strip() or repo_name
+            dest = self._plugins_dir / re.sub(r"[^A-Za-z0-9_.-]+", "-", dest_name)
+            if dest.exists():
+                shutil.rmtree(dest)
+            cmd = ["git", "clone", "--depth", "1"]
+            if branch:
+                cmd.extend(["--branch", branch])
+            cmd.extend([clone_url, str(dest)])
+            proc = subprocess.run(cmd, capture_output=True, text=True, timeout=60)
+            if proc.returncode != 0:
+                raise RuntimeError(f"git clone failed: {proc.stderr.strip() or proc.stdout.strip()}")
+            target = (dest / subdir).resolve() if subdir else dest.resolve()
+            if not target.is_relative_to(dest.resolve()):
+                shutil.rmtree(dest, ignore_errors=True)
+                raise ValueError(f"Plugin subdirectory escapes repository root: {subdir!r}")
+
+        info = detect_plugin_manifest(target)
+        plugin_name = name.strip() or info["name"] or repo_name
+        added_mcps: list[str] = []
+        for mname, cfg in info["mcp_configs"].items():
+            url = str(cfg.get("url") or "")
+            command = str(cfg.get("command") or "")
+            args = [str(a) for a in cfg.get("args", [])] if isinstance(cfg.get("args"), list) else []
+            env = {str(k): str(v) for k, v in cfg.get("env", {}).items()} if isinstance(cfg.get("env"), dict) else {}
+            transport = "sse" if url.endswith("/sse") else ("http" if url else "stdio")
+            self.mcps[mname] = McpServerRecord(
+                name=mname,
+                source=src,
+                transport=transport,
+                command=command,
+                args=args,
+                url=url,
+                env=env,
+                plugin=plugin_name,
+                enabled=True,
+            )
+            added_mcps.append(mname)
+
+        rec = PluginRecord(
+            name=plugin_name,
+            source=src,
+            path=str(target),
+            format=info["format"],
+            enabled=True,
+            version=info["version"],
+            description=info["description"],
+            skills=info["skills"],
+            mcp_servers=added_mcps,
+        )
+        self.plugins[plugin_name] = rec
+        self._save()
+        return rec
+
+    def toggle_plugin(self, name: str, enabled: bool) -> PluginRecord:
+        rec = self.plugins.get(name)
+        if rec is None:
+            raise KeyError(f"Unknown plugin: {name}")
+        rec.enabled = bool(enabled)
+        # Keep plugin-owned MCPs synchronized when toggling the parent plugin
+        for mname in rec.mcp_servers:
+            if mname in self.mcps and self.mcps[mname].plugin == rec.name:
+                self.mcps[mname].enabled = rec.enabled
+        self._save()
+        return rec
+
+    def install_mcp(
+        self,
+        name: str,
+        *,
+        source: str = "",
+        command: str = "",
+        args: list[str] | None = None,
+        url: str = "",
+        env: dict[str, str] | None = None,
+    ) -> McpServerRecord:
+        """Install/configure an MCP server from a GitHub URL, stdio command, or remote URL."""
+        mname = name.strip()
+        if not mname:
+            raise ValueError("MCP server name is required.")
+
+        cmd = command.strip()
+        arg_list = list(args or [])
+        remote_url = url.strip()
+        src = source.strip()
+
+        if src and not cmd and not remote_url:
+            if src.startswith("http://") or src.startswith("https://"):
+                if "github.com/" in src:
+                    # Clone/inspect repo for .mcp.json or fall back to npx/python hint
+                    rec_plugin = self.install_plugin(src, name=mname)
+                    if rec_plugin.mcp_servers:
+                        return self.mcps[rec_plugin.mcp_servers[0]]
+                    cmd = "npx"
+                    arg_list = ["-y", src]
+                else:
+                    remote_url = src
+            else:
+                parts = src.split()
+                cmd = parts[0]
+                arg_list = parts[1:]
+
+        transport = "sse" if remote_url.endswith("/sse") else ("http" if remote_url else "stdio")
+        rec = McpServerRecord(
+            name=mname,
+            source=src or remote_url or cmd,
+            transport=transport,
+            command=cmd,
+            args=arg_list,
+            url=remote_url,
+            env=dict(env or {}),
+            enabled=True,
+        )
+        self.mcps[mname] = rec
+        self._save()
+        return rec
+
+    def toggle_mcp(self, name: str, enabled: bool) -> McpServerRecord:
+        rec = self.mcps.get(name)
+        if rec is None:
+            raise KeyError(f"Unknown MCP server: {name}")
+        rec.enabled = bool(enabled)
+        self._save()
+        return rec
+
+    def tools(self) -> tuple[ToolSpec, ...]:
+        """Expose agent-callable tools to install, list, and toggle plugins & MCPs."""
+        mgr = self
+
+        @make_tool
+        def install_plugin(github_url: str, name: str = "") -> str:
+            """Install a Claude Code, Codex, Antigravity, or generic plugin from a GitHub URL (or local path)."""
+            try:
+                rec = mgr.install_plugin(github_url, name=name)
+                return json.dumps(rec.to_dict())
+            except Exception as exc:
+                return f"ERROR: {exc}"
+
+        @make_tool
+        def toggle_plugin(name: str, enabled: bool) -> str:
+            """Enable or disable an installed plugin by name."""
+            try:
+                rec = mgr.toggle_plugin(name, enabled)
+                return json.dumps(rec.to_dict())
+            except Exception as exc:
+                return f"ERROR: {exc}"
+
+        @make_tool
+        def list_plugins() -> str:
+            """List all installed plugins with format, enabled state, skills, and MCP servers."""
+            return json.dumps([p.to_dict() for p in mgr.plugins.values()])
+
+        @make_tool
+        def install_mcp(name: str, source: str = "", command: str = "", args: str = "", url: str = "") -> str:
+            """Install or configure an MCP server from a GitHub link, stdio command, or remote HTTP/SSE URL."""
+            try:
+                arg_list = [a for a in args.split() if a] if args.strip() else []
+                rec = mgr.install_mcp(name, source=source, command=command, args=arg_list, url=url)
+                return json.dumps(rec.to_dict())
+            except Exception as exc:
+                return f"ERROR: {exc}"
+
+        @make_tool
+        def toggle_mcp(name: str, enabled: bool) -> str:
+            """Enable or disable an installed MCP server by name."""
+            try:
+                rec = mgr.toggle_mcp(name, enabled)
+                return json.dumps(rec.to_dict())
+            except Exception as exc:
+                return f"ERROR: {exc}"
+
+        @make_tool
+        def list_mcps() -> str:
+            """List all installed MCP servers with transport and enabled state."""
+            return json.dumps([m.to_dict() for m in mgr.mcps.values()])
+
+        return (install_plugin, toggle_plugin, list_plugins, install_mcp, toggle_mcp, list_mcps)

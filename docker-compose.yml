@@ -1,0 +1,24 @@
+services:
+  microharness:
+    build: .
+    container_name: microharness
+    restart: unless-stopped
+    ports:
+      - "8765:8765"
+    env_file:
+      - path: .env
+        required: false
+    volumes:
+      - microharness_data:/data
+      - ./SOUL.md:/app/SOUL.md:ro
+      - ./personality.yaml:/app/personality.yaml:ro
+    deploy:
+      resources:
+        limits:
+          memory: 256M
+          cpus: "2.0"
+        reservations:
+          memory: 64M
+
+volumes:
+  microharness_data:

@@ -1,0 +1,17 @@
+.git
+.gitignore
+.env
+.env.*
+.pytest_cache
+__pycache__
+*.py[cod]
+*.db
+*.db-wal
+*.db-shm
+.micro_harness_data
+tui/node_modules
+dist
+build
+*.egg-info
+web-app/node_modules
+web-app/dist
