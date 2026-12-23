@@ -204,6 +204,14 @@ python benchmarks/resource_bench.py --compare benchmarks/baseline.json
 
 ---
 
+## Terminal-Bench Results (v0.1.0)
+
+![Terminal-Bench Task Score Comparison](benchmarks/benchmark_infographic_v0.1.0.jpg)
+
+Even without pairing it with expensive closed frontier models, `microharness v0.1.0` reached **66.7%** on official Terminal-Bench `tb21-code-debug` tasks and **100%** Docker setup reliability (`14/14` containers, `0` setup errors, `~34–40 MiB` RAM). See [BENCHMARK_REPORT_v0.1.0.md](BENCHMARK_REPORT_v0.1.0.md) for the full table and methodology.
+
+---
+
 ## Minimum and Peak System Requirements
 
 Because LLM inference runs via remote APIs, `microharness` is I/O-bound and runs comfortably on minimal hardware:
