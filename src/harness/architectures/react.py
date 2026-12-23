@@ -105,6 +105,27 @@ class ReActArchitecture(Architecture):
                     )
 
             model_msgs = ctx.build_model_messages(recalled_text)
+
+            # Soft wrap-up & pre-completion self-verification nudge before hitting step/wall limits
+            if not ctx.variables.get("_wrapup_nudged"):
+                near_steps = ctx.budget.max_steps > 4 and ctx.steps >= ctx.budget.max_steps - 2
+                near_wall = (
+                    ctx.budget.max_wall_seconds is not None
+                    and ctx.budget.max_wall_seconds > 10
+                    and ctx.elapsed >= ctx.budget.max_wall_seconds * 0.78
+                )
+                if near_steps or near_wall:
+                    ctx.variables["_wrapup_nudged"] = True
+                    model_msgs.append(
+                        Message(
+                            role=Role.USER,
+                            content=(
+                                "[Budget Notice] Approaching step/time limit. Ensure every requested output file exists "
+                                "at the exact path, run a final verification command against the expected format/values, "
+                                "and conclude promptly."
+                            ),
+                        )
+                    )
             if ctx.agent_instructions is not None and ctx.workspace_root is not None:
                 ws_inj = await ctx.agent_instructions.inject_and_emit(
                     event_bus=ctx.event_bus,

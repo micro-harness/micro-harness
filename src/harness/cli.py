@@ -126,6 +126,7 @@ async def _entry(args: argparse.Namespace) -> int:
     budget = Budget(
         max_steps=args.max_steps,
         max_tokens=args.max_tokens,
+        max_wall_seconds=args.max_wall_seconds,
     )
     agent = Agent(id="cli", model=args.model, instructions=DEFAULT_SYSTEM_PROMPT, budget=budget)
     sid = args.session or new_id("sess")
@@ -153,6 +154,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--coding-tools", action="store_true", help="Enable built-in fs and shell tools")
     parser.add_argument("--max-steps", type=int, default=32, help="Maximum ReAct steps per turn")
     parser.add_argument("--max-tokens", type=int, default=200_000, help="Maximum cumulative tokens per turn")
+    parser.add_argument("--max-wall-seconds", type=float, default=None, help="Soft/hard wall-clock budget in seconds")
     parser.add_argument("--verbose", action="store_true", help="Log step numbers, tool outputs, and run errors to stderr")
     parser.add_argument("--trajectory", default=None, help="Optional JSONL path for full run trajectory logging")
     args = parser.parse_args(argv)
