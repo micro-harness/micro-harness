@@ -1,12 +1,12 @@
-# microharness v0.1.0 - Developer Experimental Preview
+# microharness v0.2.0-dev - Developer Experimental Preview
 
-> **WARNING - Developer Experimental Preview (Breaking Changes Expected):** `v0.1.0` is an early experimental release focused on the **Python agent harness** and the **zero-dependency TypeScript TUI**. Public Python APIs, REST/SSE event schemas, SQLite storage layout, tool signatures, and CLI flags may introduce breaking changes without prior deprecation before `v1.0.0`.
+> **WARNING - Developer Experimental Preview (Breaking Changes Expected):** `microharness` (`v0.2.0-dev` on `main`, `v0.1.0` tagged release) is an early experimental release focused on the **Python agent harness** and the **zero-dependency TypeScript TUI**. Public Python APIs, REST/SSE event schemas, SQLite storage layout, tool signatures, and CLI flags may introduce breaking changes without prior deprecation before `v1.0.0`.
 
 Ultra-lightweight, zero-dependency Python agent runtime with 225+ built-in providers, L0-L4 SQLite memory, non-blocking fork/join swarm delegation with automatic steering, live hot-reload extensibility, Mirage image perception, self-learning user adaptation, SSE/REST streaming, and a zero-dependency TypeScript TUI.
 
 [![Python](https://img.shields.io/badge/python-3.11%2B-blue.svg)](https://www.python.org/)
 [![Dependencies](https://img.shields.io/badge/runtime%20deps-0-brightgreen.svg)](#minimum-and-peak-system-requirements)
-[![Version: v0.1.0](https://img.shields.io/badge/version-v0.1.0-purple.svg)](pyproject.toml)
+[![Version: v0.2.0-dev](https://img.shields.io/badge/version-v0.2.0--dev-purple.svg)](pyproject.toml)
 [![License: MIT](https://img.shields.io/badge/license-MIT-yellow.svg)](LICENSE)
 [![Stars](https://img.shields.io/github/stars/micro-harness/micro-harness?style=social)](https://github.com/micro-harness/micro-harness)
 [![Views](https://hits.sh/github.com/micro-harness/micro-harness.svg?label=views&color=555555)](https://hits.sh/github.com/micro-harness/micro-harness/)
@@ -17,7 +17,7 @@ Ultra-lightweight, zero-dependency Python agent runtime with 225+ built-in provi
 
 - **Zero required dependencies**: Pure Python stdlib core (`dependencies = []`). Node.js `22+` optional for the zero-`node_modules` TypeScript TUI.
 - **225 built-in providers / 1,708 models**: Lazy `O(1)` catalog loader with OpenAI-compatible, native Anthropic, and native Google transports.
-- **20 built-in tools**: Files (`read_file`, `write_file`, `edit_file`, `glob_files`, `grep_text`), shell (`run_shell`), web (`web_fetch`), planning/goals (`todo_write`, `todo_read`, `update_goal`, `get_goal`), async delegation (`spawn_subagent`, `check_subagent`, `wait_for_subagent`), and extension management (`install_plugin`, `toggle_plugin`, `list_plugins`, `install_mcp`, `toggle_mcp`, `list_mcps`).
+- **23 built-in tools**: Files (`read_file`, `read_files`, `write_file`, `edit_file`, `multi_edit`, `glob_files`, `grep_text`), execution (`run_shell`, `run_python_batch`), web (`web_fetch`), planning/goals (`todo_write`, `todo_read`, `update_goal`, `get_goal`), async delegation (`spawn_subagent`, `check_subagent`, `wait_for_subagent`), and extension management (`install_plugin`, `toggle_plugin`, `list_plugins`, `install_mcp`, `toggle_mcp`, `list_mcps`).
 - **Non-blocking swarm delegation + automatic steering**: Parents fork child agents asynchronously, keep working in parallel, and receive early or post-turn `<subagent_completion>` injections automatically via `agent/pre-step`.
 - **Open-ended hot-reload**: Modify `SOUL.md`, `personality.yaml`, any `src/harness/**/*.py` module, or drop a plugin into `<storage>/hot_plugins/*.py` (`register_tool`, `register_route`, `plugins.hook`, `event_bus`) with zero server restart.
 - **Universal plugin & MCP installer**: Install from any GitHub URL across Claude Code (`.claude-plugin/plugin.json`), Codex (`.codex-plugin/plugin.json`), Antigravity (`plugin.json`), or generic `SKILL.md` / `.mcp.json` layouts.
