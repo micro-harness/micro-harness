@@ -126,6 +126,19 @@ export function renderEvent(
       out(theme.yellow(`  ⛨ Permission -> ${String(data.label ?? data.mode ?? '')}\n`));
       return;
 
+    case 'ui.question': {
+      flushLine(state, out);
+      const q = String(data.question ?? '').trim();
+      const opts = Array.isArray(data.options) ? data.options.map((o) => String(o)) : [];
+      if (q) {
+        out(theme.yellow(`  ? ${q}\n`));
+        if (opts.length > 0) {
+          out(theme.dim(`    Options: ${opts.join(' | ')}\n`));
+        }
+      }
+      return;
+    }
+
     case 'error':
       flushLine(state, out);
       out(theme.red(`  ✗ error: ${String(data.error ?? 'unknown error')}\n`));

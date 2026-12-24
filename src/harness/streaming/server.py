@@ -42,6 +42,9 @@ class SSEServer:
         self.default_agent = default_agent
         self._server: asyncio.AbstractServer | None = None
         self._live_models_cache: dict[str, tuple[float, list[str]]] = {}
+        from ..tools.interaction import set_interactive_question_mode
+
+        set_interactive_question_mode(True)
 
     def _persist_settings(self) -> None:
         storage = getattr(self.runtime, "_storage_path", None)
@@ -467,6 +470,60 @@ class SSEServer:
                     await self._send_json(writer, "200 OK", {"deleted": deleted, "id": aid})
                     return
 
+            if method == "GET" and path == "/subagents":
+                sid_filter = query.get("session_id", [""])[0].strip()
+                delegators = getattr(self.runtime, "_delegators", {}) or {}
+                items: list[dict[str, Any]] = []
+                for psid, dlg in delegators.items():
+                    if sid_filter and psid != sid_filter:
+                        continue
+                    for h in getattr(dlg, "handles", {}).values():
+                        row = h.to_dict()
+                        row["parent_session_id"] = psid
+                        items.append(row)
+                items.sort(key=lambda r: (0 if r.get("status") == "running" else 1, -float(r.get("elapsed_ms") or 0.0)))
+                running_cnt = sum(1 for r in items if r.get("status") == "running")
+                await self._send_json(writer, "200 OK", {"subagents": items, "running": running_cnt})
+                return
+
+            if method == "GET" and path == "/browser/state":
+                from ..tools.browser import get_shared_browser_session
+
+                sess = get_shared_browser_session(self.runtime._workspace_root)
+                refresh = query.get("refresh", ["0"])[0] == "1"
+                state = await sess.capture_live_frame() if (refresh and sess.active) else sess.state_dict()
+                await self._send_json(writer, "200 OK", state)
+                return
+
+            if method == "POST" and path == "/browser/action":
+                from ..tools.browser import get_shared_browser_session
+
+                sess = get_shared_browser_session(self.runtime._workspace_root)
+                payload = json.loads(body.decode("utf-8")) if body else {}
+                act = str(payload.get("action") or "").strip().lower()
+                url = str(payload.get("url") or "").strip()
+                try:
+                    if act == "open" and url:
+                        await sess.open(url)
+                    elif act == "back":
+                        await sess.eval_js("history.back()")
+                        await asyncio.sleep(0.25)
+                    elif act == "forward":
+                        await sess.eval_js("history.forward()")
+                        await asyncio.sleep(0.25)
+                    elif act == "reload":
+                        await sess.eval_js("location.reload()")
+                        await asyncio.sleep(0.3)
+                    elif act == "close":
+                        await sess.close()
+                        await self._send_json(writer, "200 OK", sess.state_dict())
+                        return
+                    state = await sess.capture_live_frame()
+                    await self._send_json(writer, "200 OK", state)
+                except Exception as exc:
+                    await self._send_json(writer, "400 Bad Request", {"error": str(exc)})
+                return
+
             if method == "GET" and path == "/reload/status":
                 await self._send_json(writer, "200 OK", self.runtime.hot_reloader.status())
                 return
@@ -728,6 +785,17 @@ class SSEServer:
                 await self._send_json(writer, "200 OK", {"ok": True, "session_id": sid, "skill": item["name"]})
                 return
 
+            if method == "POST" and path.startswith("/sessions/") and path.endswith("/steer"):
+                sid = path[len("/sessions/") : -len("/steer")]
+                payload = json.loads(body.decode("utf-8")) if body else {}
+                msg = str(payload.get("message", "")).strip()
+                if not msg:
+                    await self._send_json(writer, "400 Bad Request", {"error": "message is required"})
+                    return
+                res = self.runtime.steer_session(sid, msg)
+                await self._send_json(writer, "200 OK", res)
+                return
+
             if method == "POST" and path.startswith("/sessions/") and path.endswith("/permission"):
                 sid = path[len("/sessions/") : -len("/permission")]
                 payload = json.loads(body.decode("utf-8")) if body else {}
@@ -740,8 +808,28 @@ class SSEServer:
                 await self._send_json(writer, "200 OK", {"session_id": sid, "permission": pol.to_dict()})
                 return
 
+            if method == "POST" and path == "/questions/answer":
+                from ..tools.interaction import resolve_pending_question
+
+                payload = json.loads(body.decode("utf-8")) if body else {}
+                qid = str(payload.get("question_id") or "").strip()
+                if not qid:
+                    await self._send_json(writer, "400 Bad Request", {"error": "question_id required"})
+                    return
+                ans: dict[str, Any] = {
+                    "selected": [str(x) for x in (payload.get("selected") or []) if str(x).strip()],
+                    "custom": str(payload.get("custom") or "").strip(),
+                    "skipped": bool(payload.get("skipped", False)),
+                }
+                ok = resolve_pending_question(qid, ans)
+                await self._send_json(writer, "200 OK", {"ok": ok, "question_id": qid})
+                return
+
             if method == "POST" and path.startswith("/runs/") and path.endswith("/cancel"):
+                from ..tools.interaction import cancel_pending_questions_for_run
+
                 run_id = path[len("/runs/") : -len("/cancel")]
+                cancel_pending_questions_for_run(run_id)
                 cancelled = self.runtime.cancel(run_id)
                 await self._send_json(writer, "200 OK", {"run_id": run_id, "cancelled": cancelled})
                 return

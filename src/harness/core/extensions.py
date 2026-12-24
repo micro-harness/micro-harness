@@ -18,9 +18,11 @@ from __future__ import annotations
 
 from dataclasses import asdict, dataclass, field
 import json
+import os
 import pathlib
 import re
 import shutil
+import stat
 import subprocess
 from typing import Any
 
@@ -92,13 +94,12 @@ def detect_plugin_manifest(root: pathlib.Path) -> dict[str, Any]:
                 manifest = {}
             break
 
-    skills: list[str] = []
-    for sp in sorted(root.rglob("SKILL.md")):
-        if sp.parent == root:
-            skills.append(root.name)
-        else:
-            skills.append(sp.parent.name)
-    skills = list(dict.fromkeys(skills))[:50]
+    from .skills import SkillRegistry
+
+    reg = SkillRegistry([root])
+    skills = [s.name for s in reg.list()][:500]
+    if fmt == "generic" and skills:
+        fmt = "skills-pack"
 
     mcp_configs: dict[str, dict[str, Any]] = {}
     for mcp_path in (root / ".mcp.json", root / "mcp.json", root / ".claude-plugin" / "mcp.json"):
@@ -147,14 +148,24 @@ class ExtensionManager:
             raw = json.loads(self._state_file.read_text(encoding="utf-8"))
         except Exception:
             return
+        dirty = False
         for item in raw.get("plugins", []):
             if isinstance(item, dict) and item.get("name"):
                 rec = PluginRecord(**{k: v for k, v in item.items() if k in PluginRecord.__slots__})
+                if not rec.skills and rec.path and pathlib.Path(rec.path).is_dir():
+                    info = detect_plugin_manifest(pathlib.Path(rec.path))
+                    if info["skills"]:
+                        rec.skills = info["skills"]
+                        if rec.format == "generic":
+                            rec.format = info["format"]
+                        dirty = True
                 self.plugins[rec.name] = rec
         for item in raw.get("mcps", []):
             if isinstance(item, dict) and item.get("name"):
                 rec = McpServerRecord(**{k: v for k, v in item.items() if k in McpServerRecord.__slots__})
                 self.mcps[rec.name] = rec
+        if dirty:
+            self._save()
 
     def _save(self) -> None:
         if self._state_file is None:
@@ -188,7 +199,13 @@ class ExtensionManager:
             dest_name = name.strip() or repo_name
             dest = self._plugins_dir / re.sub(r"[^A-Za-z0-9_.-]+", "-", dest_name)
             if dest.exists():
-                shutil.rmtree(dest)
+                def _handle_ro(func: Any, path: str, _exc: Any) -> None:
+                    try:
+                        os.chmod(path, stat.S_IWRITE)
+                        func(path)
+                    except Exception:
+                        pass
+                shutil.rmtree(dest, onerror=_handle_ro)
             cmd = ["git", "clone", "--depth", "1"]
             if branch:
                 cmd.extend(["--branch", branch])
@@ -310,54 +327,51 @@ class ExtensionManager:
         return rec
 
     def tools(self) -> tuple[ToolSpec, ...]:
-        """Expose agent-callable tools to install, list, and toggle plugins & MCPs."""
+        """Expose unified plugin_manage and mcp_manage tools (saves 4 schemas per turn)."""
         mgr = self
 
         @make_tool
-        def install_plugin(github_url: str, name: str = "") -> str:
-            """Install a Claude Code, Codex, Antigravity, or generic plugin from a GitHub URL (or local path)."""
+        def plugin_manage(
+            action: str = "list",
+            name: str = "",
+            github_url: str = "",
+            enabled: bool = True,
+        ) -> str:
+            """Manage plugins: action=list|install|toggle."""
+            act = (action or "list").strip().lower()
             try:
-                rec = mgr.install_plugin(github_url, name=name)
-                return json.dumps(rec.to_dict())
+                if act == "list":
+                    return json.dumps([p.to_dict() for p in mgr.plugins.values()])
+                if act == "install":
+                    return json.dumps(mgr.install_plugin(github_url, name=name).to_dict())
+                if act == "toggle":
+                    return json.dumps(mgr.toggle_plugin(name, enabled).to_dict())
+                return "ERROR: action must be list|install|toggle"
             except Exception as exc:
                 return f"ERROR: {exc}"
 
         @make_tool
-        def toggle_plugin(name: str, enabled: bool) -> str:
-            """Enable or disable an installed plugin by name."""
+        def mcp_manage(
+            action: str = "list",
+            name: str = "",
+            source: str = "",
+            command: str = "",
+            args: str = "",
+            url: str = "",
+            enabled: bool = True,
+        ) -> str:
+            """Manage MCP servers: action=list|install|toggle."""
+            act = (action or "list").strip().lower()
             try:
-                rec = mgr.toggle_plugin(name, enabled)
-                return json.dumps(rec.to_dict())
+                if act == "list":
+                    return json.dumps([m.to_dict() for m in mgr.mcps.values()])
+                if act == "install":
+                    arg_list = [a for a in args.split() if a] if args.strip() else []
+                    return json.dumps(mgr.install_mcp(name, source=source, command=command, args=arg_list, url=url).to_dict())
+                if act == "toggle":
+                    return json.dumps(mgr.toggle_mcp(name, enabled).to_dict())
+                return "ERROR: action must be list|install|toggle"
             except Exception as exc:
                 return f"ERROR: {exc}"
 
-        @make_tool
-        def list_plugins() -> str:
-            """List all installed plugins with format, enabled state, skills, and MCP servers."""
-            return json.dumps([p.to_dict() for p in mgr.plugins.values()])
-
-        @make_tool
-        def install_mcp(name: str, source: str = "", command: str = "", args: str = "", url: str = "") -> str:
-            """Install or configure an MCP server from a GitHub link, stdio command, or remote HTTP/SSE URL."""
-            try:
-                arg_list = [a for a in args.split() if a] if args.strip() else []
-                rec = mgr.install_mcp(name, source=source, command=command, args=arg_list, url=url)
-                return json.dumps(rec.to_dict())
-            except Exception as exc:
-                return f"ERROR: {exc}"
-
-        @make_tool
-        def toggle_mcp(name: str, enabled: bool) -> str:
-            """Enable or disable an installed MCP server by name."""
-            try:
-                rec = mgr.toggle_mcp(name, enabled)
-                return json.dumps(rec.to_dict())
-            except Exception as exc:
-                return f"ERROR: {exc}"
-
-        @make_tool
-        def list_mcps() -> str:
-            """List all installed MCP servers with transport and enabled state."""
-            return json.dumps([m.to_dict() for m in mgr.mcps.values()])
-
-        return (install_plugin, toggle_plugin, list_plugins, install_mcp, toggle_mcp, list_mcps)
+        return (plugin_manage, mcp_manage)

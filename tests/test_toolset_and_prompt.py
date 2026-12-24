@@ -12,7 +12,8 @@ from harness.providers.mock import MockProvider
 
 
 def test_default_system_prompt_is_production_grade_and_clean() -> None:
-    assert "Autonomy and Persistence" in DEFAULT_SYSTEM_PROMPT
+    assert "What You Are For" in DEFAULT_SYSTEM_PROMPT
+    assert "How You Decide" in DEFAULT_SYSTEM_PROMPT
     assert "Tool Usage Policy" in DEFAULT_SYSTEM_PROMPT
     assert "Subagent Delegation and Steering" in DEFAULT_SYSTEM_PROMPT
     assert "Editing and Engineering Discipline" in DEFAULT_SYSTEM_PROMPT

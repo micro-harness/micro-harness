@@ -333,4 +333,20 @@ class SubagentDelegator:
                 )
             return f"FAILED task_id={h.task_id} error={h.error}"
 
-        return (spawn_subagent, check_subagent, wait_for_subagent)
+        @make_tool
+        def interrupt_subagent(task_id: str) -> str:
+            """Interrupt a running delegated subagent (`evan` `interrupt_agent` pattern)."""
+            h = delegator.handles.get(task_id)
+            if h is None:
+                return f"ERROR: Unknown task_id={task_id}"
+            if h.status != "running":
+                return f"task_id={task_id} already {h.status}"
+            if h._task is not None and not h._task.done():
+                h._task.cancel()
+            h.status = "failed"
+            h.error = "interrupted"
+            h.finished_at = time.perf_counter()
+            return f"interrupted task_id={task_id}"
+
+        wait_for_subagent.timeout_seconds = 600.0  # type: ignore[attr-defined]
+        return (spawn_subagent, check_subagent, wait_for_subagent, interrupt_subagent)

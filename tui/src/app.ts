@@ -72,6 +72,7 @@ const SLASH_COMMANDS = [
   { cmd: '/sessions', desc: 'Open sessions picker' },
   { cmd: '/models', desc: 'Switch active model (from configured providers)' },
   { cmd: '/providers', desc: 'Configure unconfigured providers & API keys' },
+  { cmd: '/plugin', desc: 'Install or manage plugins: /plugin install <github_url>' },
   { cmd: '/search', desc: 'Cross-session FTS5 search' },
   { cmd: '/undo', desc: 'Revert last user turn and restore prompt to composer' },
   { cmd: '/revert', desc: 'Pick a user turn to revert to (or /revert <n>)' },
@@ -844,9 +845,9 @@ export class OpenCodeTUI {
   }
 
   private runSlashSelection(cmd: string): void {
-    const needsArg = cmd === '/attach' || cmd === '/image' || cmd === '/search';
+    const needsArg = cmd === '/attach' || cmd === '/image' || cmd === '/search' || cmd === '/plugin';
     if (needsArg) {
-      this.inputText = cmd + ' ';
+      this.inputText = (cmd === '/plugin' ? '/plugin install ' : cmd + ' ');
       this.cursor = this.inputText.length;
     } else {
       this.inputText = '';
@@ -882,7 +883,19 @@ export class OpenCodeTUI {
     }
 
     if (this.streaming) {
-      this.statusText = 'Wait or press Esc to cancel active run';
+      if (text) {
+        this.statusText = 'Queuing steer...';
+        this.scheduleRender();
+        try {
+          await this.client.steerSession(this.sessionId, text);
+          this.statusText = 'Steer queued for next step';
+          this.entries.push({ kind: 'system', text: `Steer queued: ${text}` });
+        } catch (err) {
+          this.entries.push({ kind: 'error', text: `Steer failed: ${String(err)}` });
+        }
+      } else {
+        this.statusText = 'Wait or press Esc to cancel active run';
+      }
       this.scheduleRender();
       return;
     }
@@ -1003,6 +1016,33 @@ export class OpenCodeTUI {
       case '/providers':
         await this.openProvidersModal(arg);
         return;
+      case '/plugin': {
+        const subParts = arg.split(/\s+/);
+        const subCmd = (subParts[0] || '').toLowerCase();
+        const urlArg = subParts.slice(1).join(' ').trim();
+        if (subCmd === 'install' && urlArg) {
+          this.statusText = 'Installing plugin...';
+          this.scheduleRender();
+          try {
+            const res = await this.client.installPlugin(urlArg);
+            const p = res.plugin;
+            const skCount = p.skills?.length ?? 0;
+            const mcpCount = p.mcp_servers?.length ?? 0;
+            const counts = `${skCount} skill(s), ${mcpCount} tool(s)/MCP(s) added`;
+            this.entries.push({
+              kind: 'system',
+              text: `Installed plugin ${p.name} (${p.format}) · ${counts}${skCount ? ` · skills: ${p.skills.join(', ')}` : ''}`,
+            });
+            this.statusText = `Installed ${p.name} (${counts})`;
+          } catch (err) {
+            this.entries.push({ kind: 'error', text: `Plugin install failed: ${String(err)}` });
+            this.statusText = 'Plugin install failed';
+          }
+          break;
+        }
+        await this.openPluginsModal();
+        return;
+      }
       case '/cancel':
         await this.cancelActiveRun();
         return;

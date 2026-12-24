@@ -46,7 +46,7 @@ async def test_runtime_emits_context_injection_event() -> None:
     rt.event_bus.subscribe(lambda ev: events.append(ev))
 
     await rt.run(agent, "what time is it?", session_id="s_clock", client_time_zone="Asia/Kolkata")
-    inj_events = [e for e in events if e.type == "context.injection"]
+    inj_events = [e for e in events if e.type == "context.injection" and e.data.get("source") == "time-context"]
     assert len(inj_events) == 1
     data = inj_events[0].data
     assert data["source"] == "time-context"
@@ -59,7 +59,7 @@ async def test_runtime_emits_context_injection_event() -> None:
 
     # Second turn measures elapsed since preceding model-visible message
     await rt.run(agent, "and now?", session_id="s_clock", client_time_zone="Asia/Kolkata")
-    inj_events = [e for e in events if e.type == "context.injection"]
+    inj_events = [e for e in events if e.type == "context.injection" and e.data.get("source") == "time-context"]
     assert len(inj_events) == 2
     assert "unavailable" not in inj_events[1].data["sections"][0]["text"]
     rt.close()

@@ -19,7 +19,9 @@ from harness.tools.web import html_to_text, make_web_search_tool, validate_publi
 
 
 def test_ssrf_guard_and_html_to_text() -> None:
-    assert html_to_text("<html><script>alert(1)</script><body><h1>Hello</h1><p>World</p></body></html>") == "Hello World"
+    out = html_to_text("<html><script>alert(1)</script><body><h1>Hello</h1><p>World</p></body></html>")
+    assert out == "# Hello\n\nWorld"
+    assert "alert" not in out
 
     for bad in ("file:///etc/passwd", "http://127.0.0.1:8080/", "http://localhost/admin", "http://169.254.169.254/latest", "http://10.0.0.1/"):
         with pytest.raises(ValueError, match="SSRF_BLOCKED"):

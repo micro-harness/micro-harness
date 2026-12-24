@@ -79,4 +79,4 @@ def test_install_claude_codex_and_antigravity_local_plugins(tmp_path: pathlib.Pa
     assert mgr2.plugins["cx-helper"].format == "codex"
     assert mgr2.plugins["ag-helper"].format == "antigravity"
     assert mgr2.mcps["docs-mcp"].enabled is False
-    assert len(mgr2.tools()) == 6
+    assert len(mgr2.tools()) == 2

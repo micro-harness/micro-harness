@@ -44,6 +44,7 @@ class ExecutionContext:
     workspace_root: Any = None
     repeat_guard: Any = None
     cancel_event: asyncio.Event = field(default_factory=asyncio.Event)
+    steer_event: asyncio.Event = field(default_factory=asyncio.Event)
     messages: deque[Message] = field(default_factory=lambda: deque(maxlen=256))
     usage: Usage = field(default_factory=Usage)
     steps: int = 0
@@ -53,6 +54,7 @@ class ExecutionContext:
     active_model_spec: str = ""
     model_resolver: Any = None
     skill_queue_getter: Any = None
+    steer_queue_getter: Any = None
 
     @property
     def elapsed(self) -> float:
@@ -71,17 +73,42 @@ class ExecutionContext:
     def add_message(self, msg: Message) -> None:
         self.messages.append(msg)
 
-    def build_model_messages(self, recalled_context: str = "") -> list[Message]:
-        out: list[Message] = []
-        sys_parts: list[str] = []
-        if self.instructions:
-            sys_parts.append(self.instructions)
+    def build_runtime_context_sections(self, recalled_context: str = "") -> list[dict[str, str]]:
+        """Build ordered `evan` `runtime-context` snapshot sections."""
+        import os
+        import sys
+
+        sections: list[dict[str, str]] = []
+        if os.name == "nt":
+            env_note = (
+                f"OS: Windows ({sys.platform}), Shell: PowerShell 5.1 "
+                "(do not use bash syntax like $(date) or &&; prefer run_python_batch or curl.exe over bare curl)."
+            )
+        else:
+            env_note = f"OS: {sys.platform}, Shell: sh/bash"
+        sections.append({"name": "environment", "text": env_note})
+        if self.workspace_root is not None:
+            sections.append({"name": "working_directory", "text": f"Working directory: {self.workspace_root}"})
         if self.permission_policy is not None:
-            sys_parts.append(self.permission_policy.context_note())
+            sections.append({"name": "permission_policy", "text": self.permission_policy.context_note()})
         if recalled_context:
-            sys_parts.append(recalled_context)
-        if sys_parts:
-            out.append(Message(role=Role.SYSTEM, content="\n\n".join(sys_parts)))
+            sections.append({"name": "runtime_memory_and_skills", "text": recalled_context})
+        return sections
+
+    def build_model_messages(self, recalled_context: str = "") -> list[Message]:
+        """Keep Role.SYSTEM static for KV-cache stability; emit `evan` `<system-reminder>` runtime-context snapshot."""
+        out: list[Message] = []
+        if self.instructions:
+            out.append(Message(role=Role.SYSTEM, content=self.instructions))
+        sections = self.build_runtime_context_sections(recalled_context)
+        if sections:
+            body = "\n\n".join(s["text"] for s in sections)
+            out.append(
+                Message(
+                    role=Role.USER,
+                    content=f"<system-reminder>\nCurrent runtime context:\n{body}\n</system-reminder>",
+                )
+            )
         out.extend(self.messages)
         return out
 

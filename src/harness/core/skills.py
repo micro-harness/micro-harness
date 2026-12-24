@@ -46,8 +46,43 @@ def _parse_frontmatter(text: str, fallback_name: str) -> tuple[str, str]:
     return name, desc
 
 
+_SKIP_MD_NAMES = {
+    "readme.md",
+    "index.md",
+    "changelog.md",
+    "contributing.md",
+    "license.md",
+    "day1_setup.md",
+    "quick_reference.md",
+}
+
+
+def _extract_md_meta(path: pathlib.Path, *, is_skill_md: bool) -> SkillMeta | None:
+    try:
+        head = path.read_text(encoding="utf-8", errors="replace")[:2048]
+    except OSError:
+        return None
+    fallback_name = path.parent.name if is_skill_md else path.stem
+    name, desc = _parse_frontmatter(head, fallback_name)
+    if not desc:
+        lines = [ln.strip() for ln in head.splitlines() if ln.strip() and not ln.strip().startswith("---")]
+        title = ""
+        trigger = ""
+        for ln in lines[:12]:
+            if ln.startswith("# SKILL:") and not title:
+                title = ln.replace("# SKILL:", "").strip()
+            elif "Trigger:" in ln and not trigger:
+                trigger = ln.split("Trigger:", 1)[1].strip()
+            elif ln.startswith("#") and not title:
+                title = ln.lstrip("#").strip()
+            elif not title and not ln.startswith("---"):
+                title = ln[:160]
+        desc = " | ".join(p for p in (title, trigger) if p)[:240]
+    return SkillMeta(name=name, description=desc, path=path.resolve())
+
+
 class SkillRegistry:
-    """Zero-bloat lazy registry of SKILL.md files."""
+    """Zero-bloat lazy registry of SKILL.md and markdown skill files."""
 
     def __init__(self, dirs: list[str | pathlib.Path] | None = None) -> None:
         self._skills: dict[str, SkillMeta] = {}
@@ -59,14 +94,30 @@ class SkillRegistry:
         if not root.is_dir():
             return 0
         added = 0
-        for skill_md in root.rglob("SKILL.md"):
-            try:
-                head = skill_md.read_text(encoding="utf-8", errors="replace")[:2048]
-            except OSError:
+        seen_paths: set[pathlib.Path] = set()
+        for skill_md in sorted(root.rglob("SKILL.md")):
+            res = skill_md.resolve()
+            if res in seen_paths:
                 continue
-            name, desc = _parse_frontmatter(head, skill_md.parent.name)
-            self._skills[name] = SkillMeta(name=name, description=desc, path=skill_md.resolve())
-            added += 1
+            seen_paths.add(res)
+            meta = _extract_md_meta(skill_md, is_skill_md=True)
+            if meta is not None:
+                self._skills[meta.name] = meta
+                added += 1
+        for md_file in sorted(root.rglob("*.md")):
+            if md_file.name.lower() in _SKIP_MD_NAMES or md_file.name == "SKILL.md":
+                continue
+            parts_lower = {p.lower() for p in md_file.relative_to(root).parts[:-1]}
+            if not (parts_lower & {"skill_files", "skills"}):
+                continue
+            res = md_file.resolve()
+            if res in seen_paths:
+                continue
+            seen_paths.add(res)
+            meta = _extract_md_meta(md_file, is_skill_md=False)
+            if meta is not None:
+                self._skills[meta.name] = meta
+                added += 1
         return added
 
     def list(self) -> list[SkillMeta]:
@@ -119,3 +170,60 @@ class SkillRegistry:
             )
         )
         return payload
+
+
+def format_available_skills(skills: list[SkillMeta], max_desc_len: int = 500) -> str:
+    """Format an `<available_skills>` catalog block (`evan` `tool-skill` pattern)."""
+    if not skills:
+        return ""
+    lines = ["<available_skills>"]
+    for s in sorted(skills, key=lambda x: x.name):
+        desc = re.sub(r"\s+", " ", (s.description or "").strip())[:max_desc_len]
+        lines.append(f"- {s.name}: {desc}" if desc else f"- {s.name}")
+    lines.append("</available_skills>")
+    return "\n".join(lines)
+
+
+def make_skill_tool(
+    registry: SkillRegistry,
+    *,
+    event_bus: EventBus,
+    run_id: str,
+    agent_id: str,
+    session_id: str,
+) -> Any:
+    """Create the model-facing `skill(name)` ToolSpec (`evan` `tool-skill` pattern)."""
+    from ..tools.base import ToolSpec
+
+    async def skill(name: str) -> str:
+        """Load the full instructions for a skill from `<available_skills>`."""
+        clean = (name or "").strip()
+        if not clean:
+            return "ERROR: skill name is required."
+        try:
+            payload = await registry.activate_and_emit(
+                clean,
+                event_bus=event_bus,
+                run_id=run_id,
+                agent_id=agent_id,
+                session_id=session_id,
+            )
+            return f"Loaded skill '{payload['name']}' ({payload['path']}):\n\n{payload['text']}"
+        except KeyError:
+            avail = ", ".join(sorted(s.name for s in registry.list())) or "(none)"
+            return f"ERROR: Unknown skill {clean!r}. Available skills: {avail}"
+
+    return ToolSpec(
+        name="skill",
+        fn=skill,
+        description=(
+            "Load the full instructions for a skill. Call it before acting on a task "
+            "that names or clearly matches a skill in `<available_skills>`."
+        ),
+        parameters={
+            "type": "object",
+            "properties": {"name": {"type": "string", "description": "Exact skill name from <available_skills>."}},
+            "required": ["name"],
+        },
+        access="read",
+    )

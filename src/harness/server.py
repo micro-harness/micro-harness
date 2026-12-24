@@ -22,6 +22,7 @@ from .core.credentials import _read_dotenv
 from .core.prompts import DEFAULT_SYSTEM_PROMPT
 from .core.runtime import Runtime
 from .core.soul import compose_system_prompt, load_soul
+from .core.types import Budget
 from .streaming.server import SSEServer
 
 
@@ -70,7 +71,12 @@ async def _serve(args: argparse.Namespace) -> int:
     ContextCompactor().attach(rt.plugins)
     soul = load_soul()
     instructions = compose_system_prompt(DEFAULT_SYSTEM_PROMPT, soul)
-    agent = Agent(id="server", model=chosen_model, instructions=instructions)
+    agent = Agent(
+        id="server",
+        model=chosen_model,
+        instructions=instructions,
+        budget=Budget(max_steps=64, max_tokens=None),
+    )
     srv = SSEServer(rt, host=args.host, port=args.port, default_agent=agent)
     host, port = await srv.start()
     await rt.automations.start(rt, agent=agent)

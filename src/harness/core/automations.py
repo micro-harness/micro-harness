@@ -334,63 +334,41 @@ class AutomationManager:
             self._tick_task = None
 
     def tools(self, *, runtime: Any, session_id: str = "", agent: Any | None = None) -> tuple[ToolSpec, ...]:
-        """Expose agent-callable OpenCode-style automation tools."""
+        """Expose a single unified automation management tool (saves 5 schemas per turn)."""
         mgr = self
 
         @make_tool
-        def automation_create(name: str, trigger_json: str, action_json: str) -> str:
-            """Create a scheduled automation (`trigger_json`: {type: every|at|cron, ...}, `action_json`: {type: prompt|shell, ...})."""
+        async def automation(
+            action: str = "list",
+            automation_id: str = "",
+            name: str = "",
+            trigger_json: str = "",
+            action_json: str = "",
+        ) -> str:
+            """Manage scheduled automations: list, create, pause, resume, delete, or run_now."""
+            act = (action or "list").strip().lower()
             try:
-                rec = mgr.create(
-                    name=name,
-                    trigger=json.loads(trigger_json),
-                    action=json.loads(action_json),
-                    session_id=session_id,
-                )
-                return json.dumps(rec.to_dict())
+                if act == "list":
+                    return json.dumps({"data": [r.to_dict() for r in mgr.list()]})
+                if act == "create":
+                    rec = mgr.create(
+                        name=name,
+                        trigger=json.loads(trigger_json),
+                        action=json.loads(action_json),
+                        session_id=session_id,
+                    )
+                    return json.dumps(rec.to_dict())
+                if act == "pause":
+                    return json.dumps(mgr.pause(automation_id).to_dict())
+                if act == "resume":
+                    return json.dumps(mgr.resume(automation_id).to_dict())
+                if act == "delete":
+                    return json.dumps({"deleted": mgr.delete(automation_id), "id": automation_id})
+                if act == "run_now":
+                    rec = await mgr.execute_one(automation_id, runtime=runtime, agent=agent, reschedule=False)
+                    return json.dumps(rec.to_dict())
+                return "ERROR: action must be list|create|pause|resume|delete|run_now"
             except Exception as exc:
                 return f"ERROR: {exc}"
 
-        @make_tool
-        def automation_list() -> str:
-            """List all automations with schedule, status, run_count, and last outcome."""
-            return json.dumps({"data": [r.to_dict() for r in mgr.list()]})
-
-        @make_tool
-        def automation_pause(automation_id: str) -> str:
-            """Pause an automation until resumed."""
-            try:
-                return json.dumps(mgr.pause(automation_id).to_dict())
-            except Exception as exc:
-                return f"ERROR: {exc}"
-
-        @make_tool
-        def automation_resume(automation_id: str) -> str:
-            """Resume a paused automation."""
-            try:
-                return json.dumps(mgr.resume(automation_id).to_dict())
-            except Exception as exc:
-                return f"ERROR: {exc}"
-
-        @make_tool
-        def automation_delete(automation_id: str) -> str:
-            """Delete an automation permanently."""
-            return json.dumps({"deleted": mgr.delete(automation_id), "id": automation_id})
-
-        @make_tool
-        async def automation_run_now(automation_id: str) -> str:
-            """Run an automation once immediately without altering its schedule."""
-            try:
-                rec = await mgr.execute_one(automation_id, runtime=runtime, agent=agent, reschedule=False)
-                return json.dumps(rec.to_dict())
-            except Exception as exc:
-                return f"ERROR: {exc}"
-
-        return (
-            automation_create,
-            automation_list,
-            automation_pause,
-            automation_resume,
-            automation_delete,
-            automation_run_now,
-        )
+        return (automation,)

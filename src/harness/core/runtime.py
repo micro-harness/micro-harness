@@ -55,6 +55,8 @@ class Runtime:
         self.plugins = PluginHost()
         self.event_bus = EventBus(max_history=max_event_history)
         self._active_cancels: dict[str, asyncio.Event] = {}
+        self._active_session_runs: dict[str, str] = {}
+        self._active_steer_events: dict[str, asyncio.Event] = {}
         self._architectures: dict[str, Any] = {}
         self._agents: dict[str, Agent] = {}
         self._triggers: dict[str, list[tuple[Agent, Any]]] = {}
@@ -263,6 +265,26 @@ class Runtime:
             return []
         items = queues.pop(session_id, [])
         return items
+
+    def steer_session(self, session_id: str, message: str) -> dict[str, Any]:
+        """Queue a mid-turn steering message consumed at the next ReAct step boundary."""
+        if not hasattr(self, "_steer_queues"):
+            self._steer_queues: dict[str, list[str]] = {}
+        active = session_id in getattr(self, "_active_session_runs", {})
+        msg = str(message or "").strip()
+        if msg and active:
+            self._steer_queues.setdefault(session_id, []).append(msg)
+            ev = self._active_steer_events.get(session_id)
+            if ev is not None:
+                ev.set()
+            return {"ok": True, "active": True, "session_id": session_id, "queued": len(self._steer_queues[session_id])}
+        return {"ok": True, "active": active, "session_id": session_id, "queued": 0}
+
+    def _drain_steer_queue(self, session_id: str) -> list[str]:
+        queues = getattr(self, "_steer_queues", None)
+        if not queues:
+            return []
+        return queues.pop(session_id, [])
 
     async def revert_session(self, session_id: str, user_turn_index: int) -> dict[str, Any]:
         """Rewind a session to immediately before the Nth (0-based) user turn."""
@@ -547,7 +569,10 @@ class Runtime:
         self.attach(agent)
 
         cancel_event = asyncio.Event()
+        steer_event = asyncio.Event()
         self._active_cancels[rid] = cancel_event
+        self._active_session_runs[sid] = rid
+        self._active_steer_events[sid] = steer_event
 
         provider = self._resolve_provider(agent.model)
         arch = self._resolve_architecture(agent.architecture)
@@ -555,11 +580,12 @@ class Runtime:
         if self._enable_coding_tools:
             from ..tools.code_mode import make_code_mode_tool
             from ..tools.fs import make_fs_tools
-            from ..tools.shell import make_shell_tool
+            from ..tools.shell import make_shell_tools
 
             for fspec in make_fs_tools(self._workspace_root):
                 tools.register(fspec)
-            tools.register(make_shell_tool(self._workspace_root))
+            for sspec in make_shell_tools(self._workspace_root):
+                tools.register(sspec)
             tools.register(make_code_mode_tool(self._workspace_root))
         if self._todo_store is not None:
             from ..tools.todo import make_todo_tools
@@ -573,9 +599,19 @@ class Runtime:
             ):
                 tools.register(tspec)
         if self._enable_web_tools:
-            from ..tools.web import make_web_fetch_tool
+            from ..tools.browser import make_browser_tools
+            from ..tools.web import make_builtin_web_search_tool, make_web_fetch_tool
 
             tools.register(make_web_fetch_tool())
+            tools.register(make_builtin_web_search_tool())
+            for bspec in make_browser_tools(
+                self._workspace_root,
+                event_bus=self.event_bus,
+                run_id=rid,
+                agent_id=agent.id,
+                session_id=sid,
+            ):
+                tools.register(bspec)
         if self._goal_store is not None:
             from .goals import make_goal_tools
 
@@ -632,6 +668,20 @@ class Runtime:
                 session_id=sid,
             ):
                 tools.register(gspec)
+        from ..tools.interaction import make_interaction_tools
+
+        for ispec in make_interaction_tools(
+            event_bus=self.event_bus,
+            run_id=rid,
+            agent_id=agent.id,
+            session_id=sid,
+        ):
+            tools.register(ispec)
+        if self._memory_manager is not None:
+            from ..tools.memory_tools import make_memory_tools
+
+            for mspec in make_memory_tools(self._storage_path, workspace_root=self._workspace_root):
+                tools.register(mspec)
         if self._enable_automations:
             for aspec in self.automations.tools(runtime=self, session_id=sid, agent=agent):
                 tools.register(aspec)
@@ -647,12 +697,52 @@ class Runtime:
                 return None
             return override, self._resolve_provider(override)
 
+        from .prompts import assemble_system_prompt
+        from .skills import SkillRegistry, format_available_skills, make_skill_tool
+        from ..tools.memory_tools import load_auto_memory_context
+
+        skill_dirs: list[pathlib.Path] = []
+        if self._workspace_root is not None:
+            for rel in (".mh/skills", ".claude/skills", "skills"):
+                cand = self._workspace_root / rel
+                if cand.is_dir():
+                    skill_dirs.append(cand)
+        if self._storage_path is not None:
+            ext_dir = self._storage_path / "extensions"
+            if ext_dir.is_dir():
+                skill_dirs.append(ext_dir)
+        for plug in self.extensions.plugins.values():
+            if plug.enabled and plug.path:
+                pp = pathlib.Path(plug.path)
+                if pp.is_dir():
+                    skill_dirs.append(pp)
+        home_skills = pathlib.Path.home() / ".micro_harness" / "skills"
+        if home_skills.is_dir():
+            skill_dirs.append(home_skills)
+
+        skill_reg = SkillRegistry(skill_dirs)
+        if skill_reg.list():
+            tools.register(
+                make_skill_tool(
+                    skill_reg,
+                    event_bus=self.event_bus,
+                    run_id=rid,
+                    agent_id=agent.id,
+                    session_id=sid,
+                )
+            )
+        skills_catalog = format_available_skills(skill_reg.list())
+
+        assembled_instructions = assemble_system_prompt(agent.instructions, set(tools._tools.keys()))
+        auto_mem = load_auto_memory_context(storage_dir=self._storage_path, workspace_root=self._workspace_root)
+        combined_ctx = "\n\n".join(p for p in (auto_mem, skills_catalog) if p)
+
         ctx = ExecutionContext(
             run_id=rid,
             agent_id=agent.id,
             session_id=sid,
             model=provider,
-            instructions=agent.instructions,
+            instructions=assembled_instructions,
             budget=agent.budget,
             tools=tools,
             event_bus=self.event_bus,
@@ -666,10 +756,12 @@ class Runtime:
             workspace_root=self._workspace_root,
             repeat_guard=self._repeat_guard,
             cancel_event=cancel_event,
+            steer_event=steer_event,
             event_payload=event,
             active_model_spec=str(agent.model),
             model_resolver=_resolve_live_model,
             skill_queue_getter=lambda: self._drain_skill_queue(sid),
+            steer_queue_getter=lambda: self._drain_steer_queue(sid),
         )
 
         # Hydrate recent L1 turns if session already has history
@@ -694,6 +786,8 @@ class Runtime:
             pulse = build_repo_pulse(self._workspace_root)
             if pulse:
                 ctx.variables["_repo_pulse"] = pulse
+        if combined_ctx:
+            ctx.variables["_auto_memory"] = combined_ctx
 
         user_images: list[str] = []
         mirage_blocks: list[str] = []
@@ -729,6 +823,8 @@ class Runtime:
             pulse = build_repo_pulse(self._workspace_root)
             if pulse:
                 ctx.variables["_repo_pulse"] = pulse
+        if combined_ctx:
+            ctx.variables["_auto_memory"] = combined_ctx
 
         await ctx.emit(
             "run.start",
@@ -783,6 +879,9 @@ class Runtime:
             )
         finally:
             self._active_cancels.pop(rid, None)
+            if self._active_session_runs.get(sid) == rid:
+                self._active_session_runs.pop(sid, None)
+                self._active_steer_events.pop(sid, None)
 
     async def stream(
         self,

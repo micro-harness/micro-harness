@@ -226,6 +226,13 @@ def make_fs_tools(workspace_root: pathlib.Path) -> tuple[ToolSpec, ...]:
 
     def read_files(paths: list[str], start_line: int = 1, end_line: int = 250) -> str:
         """Read multiple UTF-8 text files in one batched call."""
+        if isinstance(paths, str):
+            raw_s = paths.strip()
+            try:
+                parsed = json.loads(raw_s)
+                paths = [str(p) for p in parsed] if isinstance(parsed, list) else [raw_s]
+            except Exception:
+                paths = [p.strip() for p in raw_s.splitlines() if p.strip()]
         chunks: list[str] = []
         for raw in paths[:12]:
             try:
@@ -270,6 +277,67 @@ def make_fs_tools(workspace_root: pathlib.Path) -> tuple[ToolSpec, ...]:
             reports.append(f"Edited {p}:\n{ctx}{syntax}")
         verify = _run_verify(root, verify_cmd) if (verify_cmd and not any_syntax) else ""
         return "\n\n".join(reports) + verify
+
+    def apply_patch(path: str, diff_text: str, verify_cmd: str = "") -> str:
+        """Apply a multi-hunk unified diff (`@@ -old +new @@`) to `path` atomically (+ optional verify_cmd)."""
+        fpath = _resolve(root, path)
+        if not fpath.is_file():
+            raise FileNotFoundError(f"File not found: {path}")
+        orig_text = fpath.read_text(encoding="utf-8", errors="replace")
+        trailing_nl = orig_text.endswith("\n")
+        lines = orig_text.splitlines()
+
+        hunk_re = re.compile(r"^@@\s+-(\d+)(?:,\d+)?\s+\+(\d+)(?:,\d+)?\s+@@")
+        diff_lines = diff_text.splitlines()
+        hunks: list[tuple[int, list[str], list[str]]] = []
+        i = 0
+        while i < len(diff_lines):
+            ln = diff_lines[i]
+            m = hunk_re.match(ln)
+            if not m:
+                i += 1
+                continue
+            start_hint = max(0, int(m.group(1)) - 1)
+            old_block: list[str] = []
+            new_block: list[str] = []
+            i += 1
+            while i < len(diff_lines) and not diff_lines[i].startswith("@@"):
+                dl = diff_lines[i]
+                if dl.startswith("\\ No newline"):
+                    i += 1
+                    continue
+                if dl.startswith("-"):
+                    old_block.append(dl[1:])
+                elif dl.startswith("+"):
+                    new_block.append(dl[1:])
+                elif dl.startswith(" "):
+                    old_block.append(dl[1:])
+                    new_block.append(dl[1:])
+                else:
+                    old_block.append(dl)
+                    new_block.append(dl)
+                i += 1
+            hunks.append((start_hint, old_block, new_block))
+
+        if not hunks:
+            raise ValueError("No valid @@ hunk headers found in diff_text.")
+
+        offset = 0
+        applied = 0
+        for start_hint, old_block, new_block in hunks:
+            span = _seek_line_sequence(lines, old_block)
+            if span is None:
+                raise ValueError(f"Hunk failed to match at line {start_hint + 1}: {old_block[:2]}")
+            s_idx, e_idx = span
+            lines = lines[:s_idx] + new_block + lines[e_idx:]
+            offset += len(new_block) - (e_idx - s_idx)
+            applied += 1
+
+        updated = "\n".join(lines) + ("\n" if trailing_nl or (lines and orig_text == "") else "")
+        fpath.write_text(updated, encoding="utf-8")
+        syntax = _check_syntax(fpath, updated)
+        verify = _run_verify(root, verify_cmd) if (verify_cmd and not syntax) else ""
+        return f"Applied {applied} hunk(s) to {fpath}{syntax}{verify}"
 
     def glob_files(pattern: str = "*", max_results: int = 100) -> str:
         """Find files under workspace matching glob `pattern`."""
@@ -321,6 +389,70 @@ def make_fs_tools(workspace_root: pathlib.Path) -> tuple[ToolSpec, ...]:
 
     def _schema(props: dict[str, Any], req: list[str]) -> dict[str, Any]:
         return {"type": "object", "properties": props, "required": req}
+
+    async def code_outline(path: str, symbol: str = "") -> str:
+        """Return classes, functions, and line ranges for a source file in <10ms."""
+        target = _resolve(root, path)
+        if not target.is_file():
+            return f"Error: file not found: {path}"
+        text = target.read_text(encoding="utf-8", errors="replace")
+        needle = symbol.strip().lower()
+        entries: list[str] = []
+        suffix = target.suffix.lower()
+
+        if suffix == ".py":
+            try:
+                tree = ast.parse(text)
+            except SyntaxError as exc:
+                return f"SyntaxError: {exc.msg} (line {exc.lineno})"
+
+            def _visit(node: ast.AST, prefix: str = "") -> None:
+                for child in ast.iter_child_nodes(node):
+                    if isinstance(child, (ast.ClassDef, ast.FunctionDef, ast.AsyncFunctionDef)):
+                        kind = "class" if isinstance(child, ast.ClassDef) else ("async def" if isinstance(child, ast.AsyncFunctionDef) else "def")
+                        qname = f"{prefix}.{child.name}" if prefix else child.name
+                        end_ln = getattr(child, "end_lineno", child.lineno)
+                        if not needle or needle in qname.lower():
+                            entries.append(f"L{child.lineno}-{end_ln} {kind} {qname}")
+                        if isinstance(child, ast.ClassDef):
+                            _visit(child, qname)
+
+            _visit(tree)
+        else:
+            sym_re = re.compile(
+                r"^\s*(?:export\s+(?:default\s+)?)?"
+                r"(?:async\s+)?(function|class|interface|type|const|let|func|fn|struct|impl|enum)\s+"
+                r"([A-Za-z_][A-Za-z0-9_]*)"
+            )
+            for idx, line in enumerate(text.splitlines(), 1):
+                m = sym_re.match(line)
+                if m:
+                    kind, name = m.group(1), m.group(2)
+                    if not needle or needle in name.lower():
+                        entries.append(f"L{idx} {kind} {name}")
+
+        if not entries:
+            return "(no symbols matched)" if needle else "(no top-level symbols found)"
+        return "\n".join(entries[:200])
+
+    def create_worktree(branch_name: str, base_ref: str = "HEAD") -> str:
+        """Create an isolated git worktree under `.micro_harness_data/worktrees/<branch>`."""
+        clean = re.sub(r"[^A-Za-z0-9_.-]+", "-", (branch_name or "").strip()).strip("-")
+        if not clean:
+            return "ERROR: branch_name is required."
+        wt_dir = root / ".micro_harness_data" / "worktrees" / clean
+        wt_dir.parent.mkdir(parents=True, exist_ok=True)
+        proc = subprocess.run(
+            ["git", "worktree", "add", "-b", clean, str(wt_dir), base_ref or "HEAD"],
+            cwd=str(root),
+            capture_output=True,
+            text=True,
+            timeout=20.0,
+            errors="replace",
+        )
+        if proc.returncode != 0:
+            return f"ERROR: git worktree add failed: {(proc.stderr or proc.stdout).strip()}"
+        return f"Created worktree {wt_dir} on branch {clean}"
 
     return (
         ToolSpec(
@@ -417,5 +549,36 @@ def make_fs_tools(workspace_root: pathlib.Path) -> tuple[ToolSpec, ...]:
                 ["pattern"],
             ),
             access="read",
+        ),
+        ToolSpec(
+            name="code_outline",
+            fn=code_outline,
+            description="List classes, functions, and line ranges for a file so you can read exact slices.",
+            parameters=_schema({"path": {"type": "string"}, "symbol": {"type": "string"}}, ["path"]),
+            access="read",
+        ),
+        ToolSpec(
+            name="apply_patch",
+            fn=apply_patch,
+            description="Apply a multi-hunk unified diff (@@ ... @@) to a file in 1 call (+ optional verify_cmd).",
+            parameters=_schema(
+                {
+                    "path": {"type": "string"},
+                    "diff_text": {"type": "string"},
+                    "verify_cmd": {"type": "string"},
+                },
+                ["path", "diff_text"],
+            ),
+            access="write",
+        ),
+        ToolSpec(
+            name="create_worktree",
+            fn=create_worktree,
+            description="Create an isolated git worktree under .micro_harness_data/worktrees/<branch>.",
+            parameters=_schema(
+                {"branch_name": {"type": "string"}, "base_ref": {"type": "string"}},
+                ["branch_name"],
+            ),
+            access="write",
         ),
     )

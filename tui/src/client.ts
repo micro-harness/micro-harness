@@ -205,6 +205,10 @@ export class HarnessClient {
     return this.postJson('/extensions/plugins/toggle', { name, enabled });
   }
 
+  installPlugin(githubUrl: string): Promise<{ ok: boolean; plugin: { name: string; format: string; skills: string[]; mcp_servers: string[] } }> {
+    return this.postJson('/extensions/plugins/install', { github_url: githubUrl });
+  }
+
   toggleMcp(name: string, enabled: boolean): Promise<{ ok: boolean; mcp: { name: string; enabled: boolean } }> {
     return this.postJson('/extensions/mcps/toggle', { name, enabled });
   }
@@ -261,6 +265,14 @@ export class HarnessClient {
     return this.postJson(`/sessions/${encodeURIComponent(sessionId)}/revert`, {
       user_turn_index: userTurnIndex,
     });
+  }
+
+  steerSession(sessionId: string, message: string): Promise<{
+    ok: boolean;
+    session_id: string;
+    queued: number;
+  }> {
+    return this.postJson(`/sessions/${encodeURIComponent(sessionId)}/steer`, { message });
   }
 
   setPermission(sessionId: string, mode: string): Promise<{ session_id: string; permission: PermissionState }> {

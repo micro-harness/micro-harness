@@ -148,14 +148,14 @@ class Usage:
 @dataclass(slots=True)
 class Budget:
     max_steps: int = 32
-    max_tokens: int = 200_000
+    max_tokens: int | None = 200_000
     max_cost_usd: float | None = None
     max_wall_seconds: float | None = None
 
     def check(self, *, steps: int, usage: Usage, elapsed: float) -> str | None:
         if steps >= self.max_steps:
             return f"max_steps exceeded ({steps} >= {self.max_steps})"
-        if usage.total_tokens >= self.max_tokens:
+        if self.max_tokens is not None and usage.total_tokens >= self.max_tokens:
             return f"max_tokens exceeded ({usage.total_tokens} >= {self.max_tokens})"
         if self.max_cost_usd is not None and usage.cost_usd >= self.max_cost_usd:
             return f"max_cost_usd exceeded ({usage.cost_usd:.4f} >= {self.max_cost_usd:.4f})"
