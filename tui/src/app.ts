@@ -73,6 +73,8 @@ const SLASH_COMMANDS = [
   { cmd: '/models', desc: 'Switch active model (from configured providers)' },
   { cmd: '/providers', desc: 'Configure unconfigured providers & API keys' },
   { cmd: '/search', desc: 'Cross-session FTS5 search' },
+  { cmd: '/undo', desc: 'Revert last user turn and restore prompt to composer' },
+  { cmd: '/revert', desc: 'Pick a user turn to revert to (or /revert <n>)' },
   { cmd: '/new', desc: 'Start a fresh session' },
   { cmd: '/clear', desc: 'Clear transcript view' },
   { cmd: '/cancel', desc: 'Cancel active streaming run' },
@@ -80,7 +82,7 @@ const SLASH_COMMANDS = [
   { cmd: '/exit', desc: 'Quit TUI' },
 ];
 
-type ModalKind = null | 'palette' | 'sessions' | 'models' | 'providers' | 'provider_config' | 'permissions' | 'thinking' | 'settings' | 'themes' | 'plugins' | 'mcps' | 'media' | 'help';
+type ModalKind = null | 'palette' | 'sessions' | 'revert' | 'models' | 'providers' | 'provider_config' | 'permissions' | 'thinking' | 'settings' | 'themes' | 'plugins' | 'mcps' | 'media' | 'help';
 
 interface Hitbox {
   row: number;
@@ -405,6 +407,56 @@ export class OpenCodeTUI {
 
   private async cyclePermission(): Promise<void> {
     this.openPermissionsModal();
+  }
+
+  private getUserTurnEntries(): Array<{ turnIndex: number; entryIndex: number; text: string }> {
+    const out: Array<{ turnIndex: number; entryIndex: number; text: string }> = [];
+    let turnIndex = 0;
+    for (let i = 0; i < this.entries.length; i += 1) {
+      const e = this.entries[i];
+      if (e.kind === 'user') {
+        out.push({ turnIndex, entryIndex: i, text: e.text });
+        turnIndex += 1;
+      }
+    }
+    return out;
+  }
+
+  private openRevertModal(): void {
+    this.modalIdx = 0;
+    this.modalScroll = 0;
+    this.modal = 'revert';
+    this.scheduleRender();
+  }
+
+  private async revertToTurn(userTurnIndex: number): Promise<void> {
+    if (this.isRunning) {
+      await this.cancelActiveRun();
+    }
+    const turns = this.getUserTurnEntries();
+    if (userTurnIndex < 0 || userTurnIndex >= turns.length) {
+      this.entries.push({ kind: 'error', text: `Turn #${userTurnIndex + 1} is out of range.` });
+      this.scheduleRender();
+      return;
+    }
+    try {
+      const res = await this.client.revertSession(this.sessionId, userTurnIndex);
+      const cutAt = turns[userTurnIndex].entryIndex;
+      this.entries = this.entries.slice(0, cutAt);
+      this.inputText = res.reverted_prompt;
+      this.cursor = this.inputText.length;
+      this.modal = null;
+      this.scrollOffset = 0;
+      this.statusText = `Reverted turn #${userTurnIndex + 1} (removed ${res.removed_count} msgs)`;
+      this.entries.push({
+        kind: 'system',
+        text: `Reverted to before turn #${userTurnIndex + 1}. Prompt restored to composer.`,
+      });
+    } catch (err) {
+      this.modal = null;
+      this.entries.push({ kind: 'error', text: `Revert failed: ${String(err)}` });
+    }
+    this.scheduleRender();
   }
 
   private async openSessionsModal(): Promise<void> {
@@ -954,6 +1006,37 @@ export class OpenCodeTUI {
       case '/cancel':
         await this.cancelActiveRun();
         return;
+      case '/undo': {
+        const turns = this.getUserTurnEntries();
+        if (turns.length === 0) {
+          this.entries.push({ kind: 'system', text: 'Nothing to undo in this session.' });
+          break;
+        }
+        await this.revertToTurn(turns.length - 1);
+        return;
+      }
+      case '/revert': {
+        const turns = this.getUserTurnEntries();
+        if (turns.length === 0) {
+          this.entries.push({ kind: 'system', text: 'No user turns to revert in this session.' });
+          break;
+        }
+        if (!arg) {
+          this.openRevertModal();
+          return;
+        }
+        if (arg.toLowerCase() === 'last') {
+          await this.revertToTurn(turns.length - 1);
+          return;
+        }
+        const parsed = Number(arg);
+        if (!Number.isInteger(parsed) || parsed < 1 || parsed > turns.length) {
+          this.entries.push({ kind: 'error', text: `Usage: /revert [1..${turns.length} | last]` });
+          break;
+        }
+        await this.revertToTurn(parsed - 1);
+        return;
+      }
       case '/thinking':
         if (!arg) await this.cycleThinking();
         else if (THINK_DEPTHS.includes(arg as (typeof THINK_DEPTHS)[number])) {
@@ -1674,6 +1757,16 @@ export class OpenCodeTUI {
         action: () => void this.resumeSession(s.session_id),
       }));
     }
+    if (this.modal === 'revert') {
+      return this.getUserTurnEntries()
+        .slice()
+        .reverse()
+        .map((t) => ({
+          label: `Turn #${t.turnIndex + 1}`,
+          desc: t.text.replace(/\s+/g, ' ').slice(0, 44),
+          action: () => void this.revertToTurn(t.turnIndex),
+        }));
+    }
     if (this.modal === 'media') {
       return this.mediaEntries.map((e) => ({
         label: e.name.slice(0, 28),
@@ -1693,7 +1786,7 @@ export class OpenCodeTUI {
     if (this.modal === 'models') {
       return this.modalModels.map((m) => ({
         label: `${m.active ? '* ' : '  '}${m.model_id}`,
-        desc: `${m.provider_name} · ${Math.round(m.context_window / 1000)}k`,
+        desc: m.context_window > 0 ? `${m.provider_name} · ${Math.round(m.context_window / 1000)}k` : m.provider_name,
         action: () => void this.selectModel(m.model),
       }));
     }
@@ -2123,6 +2216,8 @@ export class OpenCodeTUI {
             ? `Command Palette (Ctrl+P)${posTag}`
             : this.modal === 'sessions'
               ? `Sessions (Ctrl+S)${posTag}`
+              : this.modal === 'revert'
+                ? `Revert Turn (Enter to undo & edit)${posTag}`
               : this.modal === 'models'
                 ? `Models (configured providers)${posTag}`
               : this.modal === 'providers'
@@ -2161,6 +2256,8 @@ export class OpenCodeTUI {
       bodyLines.push('Esc / Ctrl+C Close modal or cancel active run');
       bodyLines.push('Mouse wheel  Scroll chat or modal list');
       bodyLines.push('Tab          Autocomplete slash command');
+      bodyLines.push('/undo        Revert last turn & edit prompt');
+      bodyLines.push('/revert [n]  Pick a user turn to revert to');
     } else if (slice.length === 0) {
       bodyLines.push('(no entries)');
     } else {

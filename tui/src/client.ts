@@ -251,6 +251,18 @@ export class HarnessClient {
     return this.getJson(`/sessions/${encodeURIComponent(sessionId)}/history`);
   }
 
+  revertSession(sessionId: string, userTurnIndex: number): Promise<{
+    session_id: string;
+    user_turn_index: number;
+    reverted_prompt: string;
+    removed_count: number;
+    kept_count: number;
+  }> {
+    return this.postJson(`/sessions/${encodeURIComponent(sessionId)}/revert`, {
+      user_turn_index: userTurnIndex,
+    });
+  }
+
   setPermission(sessionId: string, mode: string): Promise<{ session_id: string; permission: PermissionState }> {
     return this.postJson(`/sessions/${encodeURIComponent(sessionId)}/permission`, { mode });
   }
