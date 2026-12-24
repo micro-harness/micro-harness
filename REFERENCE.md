@@ -119,10 +119,10 @@ Returns the learned `UserProfile` (`turns`, `avg_words`, `verbosity`, `formality
 Hot-reloads any modified `src/harness/**/*.py` module, `SOUL.md`, `personality.yaml`, and all drop-in Python plugins under `<storage>/hot_plugins/*.py` without restarting the server. Body: `{ "force": true }`.
 
 Plugins receive `runtime` and can add **completely new features live** using:
-- `runtime.register_tool(spec)` — register a new callable agent tool immediately (returns disposer)
-- `runtime.register_route(method, path, handler)` — expose a new HTTP endpoint on the running `SSEServer` (returns disposer)
-- `runtime.plugins.hook(stage, fn)` — attach middleware (`agent/pre-step`, `tools/execute`) (returns disposer)
-- `runtime.event_bus.subscribe(fn)` / `runtime.on_event(topic, agent)` — react to events or triggers
+- `runtime.register_tool(spec)` - register a new callable agent tool immediately (returns disposer)
+- `runtime.register_route(method, path, handler)` - expose a new HTTP endpoint on the running `SSEServer` (returns disposer)
+- `runtime.plugins.hook(stage, fn)` - attach middleware (`agent/pre-step`, `tools/execute`) (returns disposer)
+- `runtime.event_bus.subscribe(fn)` / `runtime.on_event(topic, agent)` - react to events or triggers
 
 ### `GET /extensions`
 Returns installed plugins and MCP servers with their enabled/disabled states.

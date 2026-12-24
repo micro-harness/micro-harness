@@ -13,6 +13,38 @@ from ..core.types import Message, Role, RunResult, RunStatus, ToolCall, Usage
 from .base import Architecture
 
 
+_COMPACTABLE_TOOLS = frozenset(
+    {"read_file", "read_files", "run_shell", "grep_text", "glob_files", "web_fetch", "run_python_batch"}
+)
+
+
+def _micro_compact_messages(msgs: list[Message], *, keep_recent: int = 4, min_chars: int = 240) -> list[Message]:
+    """Claude-Code-inspired rolling micro-compaction of older Role.TOOL payloads.
+
+    Keeps the SYSTEM + tool-schema prefix byte-identical for KV-cache hits while
+    clearing verbose outputs from older steps.
+    """
+    tool_indices = [i for i, m in enumerate(msgs) if m.role == Role.TOOL]
+    if len(tool_indices) <= keep_recent:
+        return msgs
+    cutoff = set(tool_indices[:-keep_recent])
+    out: list[Message] = []
+    for i, m in enumerate(msgs):
+        if i in cutoff and (m.name or "") in _COMPACTABLE_TOOLS and len(m.content) > min_chars:
+            out.append(
+                Message(
+                    role=m.role,
+                    content=f"[Old {m.name or 'tool'} result cleared ({len(m.content)} chars)]",
+                    tool_call_id=m.tool_call_id,
+                    name=m.name,
+                    created_at=m.created_at,
+                )
+            )
+        else:
+            out.append(m)
+    return out
+
+
 class ReActArchitecture(Architecture):
     """Minimal, budget-guarded ReAct loop emitting durable + transient stream events."""
 
@@ -105,6 +137,11 @@ class ReActArchitecture(Architecture):
                     )
 
             model_msgs = ctx.build_model_messages(recalled_text)
+            pulse = ctx.variables.get("_repo_pulse") if ctx.steps == 1 else None
+            if pulse:
+                model_msgs.append(Message(role=Role.USER, content=str(pulse)))
+
+            model_msgs = _micro_compact_messages(model_msgs)
 
             # Soft wrap-up & pre-completion self-verification nudge before hitting step/wall limits
             if not ctx.variables.get("_wrapup_nudged"):
@@ -157,18 +194,39 @@ class ReActArchitecture(Architecture):
             tool_calls: list[ToolCall] = []
             step_usage = Usage()
 
-            async for chunk in ctx.model.stream(model_msgs, tools=schemas or None):
-                if ctx.cancelled:
-                    break
-                if chunk.thinking:
-                    await ctx.emit("thinking.delta", {"step": ctx.steps, "delta": chunk.thinking})
-                if chunk.delta:
-                    text_parts.append(chunk.delta)
-                    await ctx.emit("token.delta", {"step": ctx.steps, "delta": chunk.delta})
-                if chunk.tool_calls:
-                    tool_calls.extend(chunk.tool_calls)
-                if chunk.usage is not None:
-                    step_usage.add(chunk.usage)
+            try:
+                async for chunk in ctx.model.stream(model_msgs, tools=schemas or None):
+                    if ctx.cancelled:
+                        break
+                    if chunk.thinking:
+                        await ctx.emit("thinking.delta", {"step": ctx.steps, "delta": chunk.thinking})
+                    if chunk.delta:
+                        text_parts.append(chunk.delta)
+                        await ctx.emit("token.delta", {"step": ctx.steps, "delta": chunk.delta})
+                    if chunk.tool_calls:
+                        tool_calls.extend(chunk.tool_calls)
+                    if chunk.usage is not None:
+                        step_usage.add(chunk.usage)
+            except Exception as exc:
+                err_l = str(exc).lower()
+                is_overflow = ("context" in err_l or "token" in err_l) and ("limit" in err_l or "length" in err_l or "400" in err_l)
+                if is_overflow and not ctx.variables.get("_overflow_retried") and not text_parts:
+                    ctx.variables["_overflow_retried"] = True
+                    trimmed = _micro_compact_messages(model_msgs, keep_recent=1, min_chars=80)
+                    async for chunk in ctx.model.stream(trimmed, tools=schemas or None):
+                        if ctx.cancelled:
+                            break
+                        if chunk.thinking:
+                            await ctx.emit("thinking.delta", {"step": ctx.steps, "delta": chunk.thinking})
+                        if chunk.delta:
+                            text_parts.append(chunk.delta)
+                            await ctx.emit("token.delta", {"step": ctx.steps, "delta": chunk.delta})
+                        if chunk.tool_calls:
+                            tool_calls.extend(chunk.tool_calls)
+                        if chunk.usage is not None:
+                            step_usage.add(chunk.usage)
+                else:
+                    raise
 
             ctx.usage.add(step_usage)
             content = "".join(text_parts)
@@ -184,6 +242,21 @@ class ReActArchitecture(Architecture):
             await ctx.emit("step.end", {"step": ctx.steps, "usage": step_usage.to_dict()}, durable=True)
 
             if not tool_calls:
+                if (
+                    ctx.variables.get("_unverified_edits")
+                    and not ctx.variables.get("_verify_nudged")
+                    and ctx.steps < ctx.budget.max_steps
+                ):
+                    ctx.variables["_verify_nudged"] = True
+                    nudge = Message(
+                        role=Role.USER,
+                        content=(
+                            "[Verification Check] You modified workspace files without running a verification "
+                            "command afterward. Run a quick test or syntax check on your output before concluding."
+                        ),
+                    )
+                    ctx.add_message(nudge)
+                    continue
                 return RunResult(
                     run_id=ctx.run_id,
                     agent_id=ctx.agent_id,
@@ -194,6 +267,16 @@ class ReActArchitecture(Architecture):
                     usage=ctx.usage,
                     messages=list(ctx.messages),
                 )
+
+            # Track dirty-file verification state across write/edit vs shell/verify calls
+            for tc in tool_calls:
+                if tc.name in ("write_file", "edit_file", "multi_edit"):
+                    if str(tc.arguments.get("verify_cmd", "")).strip():
+                        ctx.variables["_unverified_edits"] = False
+                    else:
+                        ctx.variables["_unverified_edits"] = True
+                elif tc.name in ("run_shell", "run_python_batch"):
+                    ctx.variables["_unverified_edits"] = False
 
             # Execute tool calls concurrently via asyncio.gather
             for tc in tool_calls:

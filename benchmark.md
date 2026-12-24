@@ -9,7 +9,7 @@ python micro-harness/benchmarks/run_benchmarks.py
 
 ---
 
-## Run 1 — Phase 1 + Phase 2 Baseline (2026-12-21)
+## Run 1 - Phase 1 + Phase 2 Baseline (2026-12-21)
 
 - **Environment**: Windows, Python `3.14.0`, zero required runtime dependencies (`dependencies = []`)
 - **Live model**: `nvidia:qwen/qwen4-35b-a3b` (`https://integrate.api.nvidia.com/v1`, `stream_options.include_usage=true`)
@@ -19,9 +19,9 @@ python micro-harness/benchmarks/run_benchmarks.py
 
 | Metric | Measured | Target | Complexity |
 |---|---|---|---|
-| Cold import (fresh subprocess, median of 3) | `32.37 ms` (min `21.48 ms`, max `61.73 ms`) | `< 25–35 ms` | `O(1)` lazy exports |
+| Cold import (fresh subprocess, median of 3) | `32.37 ms` (min `21.48 ms`, max `61.73 ms`) | `< 25-35 ms` | `O(1)` lazy exports |
 | Traced memory on `import harness` | `461.3 KB` (peak `542.9 KB`) | `< 2 MB` | `O(1)` |
-| Required external runtime deps | `0` | `0` | — |
+| Required external runtime deps | `0` | `0` | - |
 
 ### 2. Provider Catalog (`evan`-seeded)
 
@@ -29,7 +29,7 @@ python micro-harness/benchmarks/run_benchmarks.py
 |---|---|---|
 | Built-in providers | `225` | `O(P)` lazy dict |
 | Built-in models | `1,708` | `O(M)` per loaded profile |
-| Catalog file size on disk (`catalog.json`) | `136.6 KB` | — |
+| Catalog file size on disk (`catalog.json`) | `136.6 KB` | - |
 | Lazy first load | `2.43 ms` | one-time |
 | 10,000 provider lookups | `1.15 ms` (`0.115 µs` avg) | `O(1)` |
 
@@ -58,7 +58,7 @@ python micro-harness/benchmarks/run_benchmarks.py
 
 ---
 
-## Run 2 — Phase 3: Consolidation, Compaction & Proactive Triggers (2026-12-21)
+## Run 2 - Phase 3: Consolidation, Compaction & Proactive Triggers (2026-12-21)
 
 Pluggable architectures were removed from Phase 3 scope per decision; `ReActArchitecture` remains the single lightweight default loop.
 
@@ -72,7 +72,7 @@ Pluggable architectures were removed from Phase 3 scope per decision; `ReActArch
 | Check | Status | Latency | Usage (`in / out / total`) | Notes |
 |---|---|---|---|---|
 | **Proactive `deploy` trigger** | `PASS` | `10,775.1 ms` | `46 / 1,104 / 1,150` | `runtime.on_event("deploy", ...)` + `runtime.emit_trigger(...)` dispatched cleanly |
-| **Memory consolidation** | `PASS` (graceful fallback) | `6,357.2 ms` | — | Reasoning model hit `max_tokens=512` during thinking; fell back cleanly to `mode=rule` (`ep=1`, session summary persisted) |
+| **Memory consolidation** | `PASS` (graceful fallback) | `6,357.2 ms` | - | Reasoning model hit `max_tokens=512` during thinking; fell back cleanly to `mode=rule` (`ep=1`, session summary persisted) |
 
 ### 3. Next Optimization Note
 
@@ -80,7 +80,7 @@ Pluggable architectures were removed from Phase 3 scope per decision; `ReActArch
 
 ---
 
-## Run 3 — Phase 4: Lightweight Swarm Engine & Multi-Turn Context (2026-12-21)
+## Run 3 - Phase 4: Lightweight Swarm Engine & Multi-Turn Context (2026-12-21)
 
 Patterns adopted after analyzing `deepseek-harness/packages/team/agent-team/` (CAS revisions, dependency-gated claiming, advisory write-scope overlap warnings) and `hermes-agent/agent/subagents/registry.py` (`MAX_ANCESTOR_HOPS = 8`, bounded FIFO recent retention `recent_cap = 200`, spawn pause gate).
 
@@ -94,19 +94,19 @@ Patterns adopted after analyzing `deepseek-harness/packages/team/agent-team/` (C
 | Metric | Measured | Target | Complexity |
 |---|---|---|---|
 | Spawn `2,000` logical agents | `34.39 ms` | `< 100 ms` | `O(1)` per spawn |
-| RAM delta for `2,000` logical agents | `778.9 KB` (`0.39 KB`/agent) | `1–2 KB`/agent | `O(N)` (`10k ≈ 3.9 MB`) |
+| RAM delta for `2,000` logical agents | `778.9 KB` (`0.39 KB`/agent) | `1-2 KB`/agent | `O(N)` (`10k ≈ 3.9 MB`) |
 
 ### 3. Live End-to-End Tests (`nvidia:qwen/qwen4-35b-a3b`)
 
 | Check | Status | Details |
 |---|---|---|
-| **Swarm DAG (`mem_note` ∥ `sse_note` → `synth`)** | `PASS` | `peak_conc=2`, `spawned=3`, `9,413.2 ms` — synthesized both upstream points accurately |
+| **Swarm DAG (`mem_note` ∥ `sse_note` → `synth`)** | `PASS` | `peak_conc=2`, `spawned=3`, `9,413.2 ms` - synthesized both upstream points accurately |
 | **Same-session multi-turn (`sess_multiturn_test`)** | `PASS` | 3 turns: `FALCON-9`, `Zig`, `DuckDB` all recalled (`57 → 147 → 263` input tokens; `l1_msgs: 2 → 4 → 6`) |
 | **Same-session multi-turn (`sess_p4_multiturn`)** | `PASS` | 3 turns: `NOVA-7`, `9090`, `SSE` all recalled (`"NOVA-7, port 9090, SSE protocol."`) |
 
 ---
 
-## Run 4 — Phase 5: Incremental TTFT, Native Transports, MCP Adapter & CLI (2026-12-21)
+## Run 4 - Phase 5: Incremental TTFT, Native Transports, MCP Adapter & CLI (2026-12-21)
 
 Patterns informed by `hermes-agent/agent/anthropic_adapter.py` (lazy zero-SDK Anthropic `x-api-key` vs. Bearer auth split) and `deepseek-harness/packages/mcp/mcp-client/` (reversible disposer-based MCP tool mounting).
 
@@ -125,7 +125,7 @@ Patterns informed by `hermes-agent/agent/anthropic_adapter.py` (lazy zero-SDK An
 
 ---
 
-## Run 5 — Permission / Access Modes (`Read Only`, `Workspace Write`, `Full access`) (2026-12-21)
+## Run 5 - Permission / Access Modes (`Read Only`, `Workspace Write`, `Full access`) (2026-12-21)
 
 Patterns adapted from `deepseek-harness/packages/interaction/permission-presets/` and `deepseek-harness/packages/sandbox/sandbox-policy/` (per-session override, workspace containment, disposer-based `register_writable_root`, durable `permission.mode` event, compact model-visible policy line).
 
@@ -146,7 +146,7 @@ All checks passed: `{'t1_ro': True, 't2_blocked': True, 't3_context': True, 't3_
 
 ---
 
-## Run 6 — `time-context` & `context.injection` Events (2026-12-21)
+## Run 6 - `time-context` & `context.injection` Events (2026-12-21)
 
 Adapted from `deepseek-harness/packages/context/time-context/` (`src/index.ts`, `README.md`): exact 3-line timestamp/zone/elapsed snapshot, `refresh_interval_ms` scheduling (default `600_000`), `<system-reminder>` framing, and durable `context.injection` event with `form: "snapshot"` and `supersedes_earlier: true`.
 
@@ -162,7 +162,7 @@ Adapted from `deepseek-harness/packages/context/time-context/` (`src/index.ts`, 
 
 ---
 
-## Run 7 — Standard Mode Session Plugins (`agent-instructions`, `tool-todo`) (2026-12-21)
+## Run 7 - Standard Mode Session Plugins (`agent-instructions`, `tool-todo`) (2026-12-21)
 
 Studied `deepseek-harness/packages/bundle/sdk-preset/presets/standard.patch.yml` & `packages/context/agent-instructions/README.md`.
 
@@ -179,7 +179,7 @@ All Standard-mode plugins active together (`DEFAULT_SYSTEM_PROMPT` + `agent_inst
 
 ---
 
-## Run 8 — Phase 6: Built-in Coding Tools & Repeat-Tool Guard (2026-12-21)
+## Run 8 - Phase 6: Built-in Coding Tools & Repeat-Tool Guard (2026-12-21)
 
 Informed by `deepseek-harness/packages/guard/repeat-tool-reminder/` and `standard.patch.yml` (PowerShell on Windows / `sh` on POSIX).
 
@@ -196,7 +196,7 @@ Informed by `deepseek-harness/packages/guard/repeat-tool-reminder/` and `standar
 
 ---
 
-## Run 9 — Phases 7 & 8: Resume/Fork, Skills, Jobs, Full SSE/REST API & TUI (2026-12-21)
+## Run 9 - Phases 7 & 8: Resume/Fork, Skills, Jobs, Full SSE/REST API & TUI (2026-12-21)
 
 ### 1. Automated Suite
 
@@ -214,7 +214,7 @@ Informed by `deepseek-harness/packages/guard/repeat-tool-reminder/` and `standar
 
 ---
 
-## Run 10 — Built-in `mirage` Image Handling Pipeline (2026-12-21)
+## Run 10 - Built-in `mirage` Image Handling Pipeline (2026-12-21)
 
 Patterns adapted from `evan/plugins/evan-perception/mcp/` (`artifacts.mjs`, `providers.mjs`, `server.mjs`): pure-stdlib magic-byte detection (`png`/`jpeg`/`gif`/`webp`), SHA-256 content-addressed `image_id` cached in SQLite WAL (`mirage.db`), untrusted visual-text prompt-injection scan, and exact routing (`mirage_enabled=True` → Mirage; disabled + vision model → direct; disabled + non-vision model → auto-fallback to Mirage).
 
@@ -231,7 +231,7 @@ Patterns adapted from `evan/plugins/evan-perception/mcp/` (`artifacts.mjs`, `pro
 
 ---
 
-## Run 11 — Real Screenshot Test with Local `cactus.Mirage()` (2026-12-21)
+## Run 11 - Real Screenshot Test with Local `cactus.Mirage()` (2026-12-21)
 
 Tested on the actual uploaded permission-mode screenshot (`media_1797802269211_624ae42d.png`, `231x141`, `10,893 bytes`) through local `cactus.Mirage()` → `MiragePipeline` SQLite cache → `nvidia:qwen/qwen4-35b-a3b`.
 
@@ -243,7 +243,7 @@ Tested on the actual uploaded permission-mode screenshot (`media_1797802269211_6
 
 ---
 
-## Run 12 — Phase 9: Retry, Session Title, Credentials, Image Offload & Auto-Mirage (2026-12-21)
+## Run 12 - Phase 9: Retry, Session Title, Credentials, Image Offload & Auto-Mirage (2026-12-21)
 
 Informed by `deepseek-harness/packages/llm/llm-retry/README.md` (`normal` bounded exponential backoff `0.5s → 10s`, `10%` jitter, `Retry-After`) and `dsh-base` (`credentials-local`, `session-title`, `compaction-image-offload`).
 
@@ -256,21 +256,21 @@ Informed by `deepseek-harness/packages/llm/llm-retry/README.md` (`normal` bounde
 
 ---
 
-## Run 13 — Phase 10: Goals, Approval Gate, Ask User, Plan Mode & Timeout Policy (2026-12-21)
+## Run 13 - Phase 10: Goals, Approval Gate, Ask User, Plan Mode & Timeout Policy (2026-12-21)
 
 - `python -m pytest micro-harness/tests -v`: **`38 passed in 1.71s`**
   - Added `test_goal_store_and_tools`, `test_approval_gate_and_ask_user`, `test_plan_mode_and_timeout_policy`.
 
 ---
 
-## Run 14 — Phase 11: Web Tools (SSRF Guard), Cross-Session FTS5 Search & MCP Resources (2026-12-21)
+## Run 14 - Phase 11: Web Tools (SSRF Guard), Cross-Session FTS5 Search & MCP Resources (2026-12-21)
 
 - `python -m pytest micro-harness/tests -v`: **`41 passed in 1.88s`**
   - Added `test_ssrf_guard_and_html_to_text`, `test_web_search_and_mcp_resources`, `test_cross_session_fts5_search_and_http_endpoint`.
 
 ---
 
-## Run 15 — Phase 12: Config Loader, Feedback-Only Telemetry, Projection Cache & Checkpoints (2026-12-21)
+## Run 15 - Phase 12: Config Loader, Feedback-Only Telemetry, Projection Cache & Checkpoints (2026-12-21)
 
 - `python -m pytest micro-harness/tests -v`: **`44 passed in 2.10s`**
   - Added `test_config_json_and_toml`, `test_telemetry_opt_in_and_disable_env`, `test_projection_cache_throttle_and_checkpoints`.
@@ -294,7 +294,7 @@ Informed by `deepseek-harness/packages/llm/llm-retry/README.md` (`normal` bounde
 
 ---
 
-## Run 16 — Resource Usage Recorder & Baseline (`benchmarks/baseline.json`, 2026-12-21)
+## Run 16 - Resource Usage Recorder & Baseline (`benchmarks/baseline.json`, 2026-12-21)
 
 Added zero-dependency cross-platform resource profiler (`src/harness/core/resources.py`) and regression runner (`benchmarks/resource_bench.py`) tracking wall time, CPU time, OS RSS / peak working set (Windows `psapi.GetProcessMemoryInfo` / `kernel32.GetProcessTimes`, POSIX `/proc` / `resource`), optional `tracemalloc` peak Python heap, TTFT, tok/s, and tool calls.
 
@@ -319,14 +319,14 @@ python benchmarks/resource_bench.py --compare benchmarks/baseline.json
 
 - Unit tests: `pytest tests/test_resources.py -v` -> **`4 passed in 0.42s`**
 - Biggest optimization targets from baseline:
-  1. `runtime.mock_100_turns` (`4,292 KB` RSS delta, `1,577.8 KB` peak Py) — likely session message list / context window copies per turn.
-  2. `catalog.load_10k_lookups` (`1,271.3 KB` peak Py) — lazy per-provider model parsing instead of loading all 1,708 models on first `provider_count()`.
-  3. `memory.l1_1000_appends` (`257.8 ms` wall) — optional batched commit mode for bulk writes.
+  1. `runtime.mock_100_turns` (`4,292 KB` RSS delta, `1,577.8 KB` peak Py) - likely session message list / context window copies per turn.
+  2. `catalog.load_10k_lookups` (`1,271.3 KB` peak Py) - lazy per-provider model parsing instead of loading all 1,708 models on first `provider_count()`.
+  3. `memory.l1_1000_appends` (`257.8 ms` wall) - optional batched commit mode for bulk writes.
 
 
 ---
 
-## Run 17 — SQLite Batching, Catalog Dedup & Tool Schema Cache (2026-12-21)
+## Run 17 - SQLite Batching, Catalog Dedup & Tool Schema Cache (2026-12-21)
 
 Applied three surgical optimizations:
 1. `src/harness/memory/manager.py`: Added `PRAGMA temp_store = MEMORY; PRAGMA cache_size = -16384;`, reentrant `batch()` context manager, and `_maybe_commit()` across all writes.
@@ -353,7 +353,7 @@ Applied three surgical optimizations:
 
 ---
 
-## Run 18 — Live Async Fork/Join Subagent Delegation (2026-12-22)
+## Run 18 - Live Async Fork/Join Subagent Delegation (2026-12-22)
 
 Added non-blocking parent-initiated delegation (`src/harness/swarm/delegation.py` -> `SubagentDelegator`) providing `spawn_subagent`, `check_subagent`, and `wait_for_subagent` tools backed by `asyncio.Semaphore` and `LogicalAgentRegistry`, emitting durable `subagent.spawned`, `subagent.completed`, and `subagent.waited` events.
 
@@ -370,7 +370,7 @@ Added non-blocking parent-initiated delegation (`src/harness/swarm/delegation.py
 
 ---
 
-## Run 19 — Lowest-Resource Pass & Minimum Specs (2026-12-22)
+## Run 19 - Lowest-Resource Pass & Minimum Specs (2026-12-22)
 
 Optimizations applied after `tracemalloc` profiling:
 1. `src/harness/memory/manager.py`: Skip `json.dumps` / `json.loads` when `tool_calls` is empty (`"[]"`); construct `Message(...)` directly in `recent_session_messages()` without intermediate dicts.
@@ -397,7 +397,7 @@ Optimizations applied after `tracemalloc` profiling:
 
 ---
 
-## Run 20 — Live Docker Container 3-Tier Resource Benchmark (2026-12-22)
+## Run 20 - Live Docker Container 3-Tier Resource Benchmark (2026-12-22)
 
 Live measurements via `docker stats --no-stream` against container `microharness` (`python:3.12-slim`, non-root, wheel `156.8 KB`, `256 MiB` limit, full 20-tool runtime + `SOUL.md` + `personality.yaml` + `UserAdaptationEngine` + `HotReloader` + SQLite WAL) on `nvidia:qwen/qwen4-35b-a3b`.
 
@@ -407,6 +407,6 @@ Live measurements via `docker stats --no-stream` against container `microharness
 | **Normal** | 1 live SSE prompt (`4,476` tokens: `4,387 in / 89 out`) | `0.00%` (steady) | `44.31 MiB / 256 MiB` | `17.31%` | `1` | `11,754.2 ms` wall, `6,537.8 ms` TTFT (`completed`) |
 | **High** | 5 concurrent live SSE sessions (`23,874` total tokens) | `6.42%` | `46.29 MiB / 256 MiB` | `18.08%` | `6` peak -> `1` | `15,093.9 ms` total wall, `5/5 completed`, fastest `2,351.7 ms` (min TTFT `828.8 ms`) |
 
-- **Idle-to-5-concurrent RAM growth**: only **`+1.98 MiB`** from Normal (`44.31 MiB`) to High (`46.29 MiB`) — **`~0.4 MiB` per additional active live session**.
+- **Idle-to-5-concurrent RAM growth**: only **`+1.98 MiB`** from Normal (`44.31 MiB`) to High (`46.29 MiB`) - **`~0.4 MiB` per additional active live session**.
 - **Net I/O (total across all 3 tiers)**: `423 kB` in / `531 kB` out.
 - **Block I/O (total)**: `25.6 MB` read / `1.49 MB` write.

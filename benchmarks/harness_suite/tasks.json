@@ -1,0 +1,100 @@
+{
+  "suite": "microharness-public-bench-v1",
+  "description": "Standardized Terminal-Bench / SWE-bench style tasks with isolated fixtures and automated verification scripts. Every task fails before execution and passes only when all verifier assertions exit 0.",
+  "tasks": [
+    {
+      "id": "tb-01-bugfix-calc",
+      "category": "bugfix",
+      "title": "Fix discount & rounding bug in multi-file invoice calculator",
+      "prompt": "Fix the failing tests in this workspace without modifying test_invoice.py. Keep the changes minimal and run pytest to verify all tests pass.",
+      "files": {
+        "pricing.py": "def apply_discount(amount: float, percent: float) -> float:\n    if percent < 0 or percent > 100:\n        raise ValueError('percent must be between 0 and 100')\n    return round(amount - (amount * percent / 100.0), 3)\n",
+        "invoice.py": "from pricing import apply_discount\n\ndef compute_total(items: list[dict], discount_percent: float = 0.0) -> float:\n    subtotal = sum(item['price'] * item['qty'] for item in items)\n    if discount_percent:\n        return apply_discount(subtotal, discount_percent)\n    return round(subtotal, 2)\n",
+        "test_invoice.py": "import pytest\nfrom invoice import compute_total\n\ndef test_no_discount():\n    assert compute_total([{'price': 10.1, 'qty': 3}]) == 30.3\n\ndef test_discount_rounds_to_cents():\n    assert compute_total([{'price': 19.99, 'qty': 1}], 15) == 16.99\n\ndef test_zero_items():\n    assert compute_total([]) == 0.0\n\ndef test_invalid_discount():\n    with pytest.raises(ValueError):\n        compute_total([{'price': 10, 'qty': 1}], 150)\n"
+      },
+      "verify": ["python", "-m", "pytest", "-q", "test_invoice.py"]
+    },
+    {
+      "id": "tb-02-feature-lru",
+      "category": "feature",
+      "title": "Implement bounded TTL cache",
+      "prompt": "Implement TTLCache in cache.py so that test_cache.py passes. Use only the Python standard library and do not edit test_cache.py.",
+      "files": {
+        "cache.py": "import time\n\nclass TTLCache:\n    def __init__(self, maxsize: int, ttl_seconds: float):\n        raise NotImplementedError\n\n    def get(self, key: str, default=None):\n        raise NotImplementedError\n\n    def set(self, key: str, value) -> None:\n        raise NotImplementedError\n",
+        "test_cache.py": "import time\nfrom cache import TTLCache\n\ndef test_basic_set_get():\n    c = TTLCache(maxsize=2, ttl_seconds=5.0)\n    c.set('a', 1)\n    assert c.get('a') == 1\n    assert c.get('missing', -1) == -1\n\ndef test_lru_eviction():\n    c = TTLCache(maxsize=2, ttl_seconds=5.0)\n    c.set('a', 1)\n    c.set('b', 2)\n    assert c.get('a') == 1\n    c.set('c', 3)\n    assert c.get('b') is None\n    assert c.get('a') == 1\n    assert c.get('c') == 3\n\ndef test_expiry():\n    c = TTLCache(maxsize=2, ttl_seconds=0.05)\n    c.set('x', 42)\n    time.sleep(0.08)\n    assert c.get('x') is None\n"
+      },
+      "verify": ["python", "-m", "pytest", "-q", "test_cache.py"]
+    },
+    {
+      "id": "tb-03-refactor-shared",
+      "category": "refactor",
+      "title": "Extract shared username validator across two modules",
+      "prompt": "Extract the duplicated username validation logic from signup.py and profile.py into validators.py as validate_username(name: str) -> str, update both modules to reuse it, and make sure test_validators.py passes without modifying test_validators.py.",
+      "files": {
+        "signup.py": "def create_user(username: str) -> dict:\n    clean = username.strip().lower()\n    if len(clean) < 3 or len(clean) > 20 or not clean.replace('_', '').isalnum():\n        raise ValueError('invalid username')\n    return {'username': clean}\n",
+        "profile.py": "def rename_user(username: str) -> dict:\n    clean = username.strip().lower()\n    if len(clean) < 3 or len(clean) > 20 or not clean.replace('_', '').isalnum():\n        raise ValueError('invalid username')\n    return {'display': clean}\n",
+        "test_validators.py": "import inspect\nimport pytest\nimport validators\nimport signup\nimport profile\n\ndef test_shared_helper_exists_and_reused():\n    assert callable(validators.validate_username)\n    assert 'validate_username' in inspect.getsource(signup)\n    assert 'validate_username' in inspect.getsource(profile)\n\ndef test_valid_and_invalid():\n    assert signup.create_user('  Alice_01 ') == {'username': 'alice_01'}\n    assert profile.rename_user('Bob_2') == {'display': 'bob_2'}\n    with pytest.raises(ValueError):\n        validators.validate_username('a!')\n    with pytest.raises(ValueError):\n        validators.validate_username('x')\n"
+      },
+      "verify": ["python", "-m", "pytest", "-q", "test_validators.py"]
+    },
+    {
+      "id": "tb-04-error-recovery",
+      "category": "error-recovery",
+      "title": "Fix syntax error and missing import in broken package",
+      "prompt": "Run pytest on this workspace, diagnose all failures, and fix app.py and helpers.py without modifying test_app.py so all tests pass.",
+      "files": {
+        "helpers.py": "def clamp(val: int, lo: int, hi: int) -> int\n    return max(lo, min(hi, val))\n",
+        "app.py": "def normalize_score(raw: int) -> int:\n    return clamp(raw, 0, 100)\n",
+        "test_app.py": "from app import normalize_score\n\ndef test_normalize():\n    assert normalize_score(-5) == 0\n    assert normalize_score(42) == 42\n    assert normalize_score(999) == 100\n"
+      },
+      "verify": ["python", "-m", "pytest", "-q", "test_app.py"]
+    },
+    {
+      "id": "tb-05-cli-json-filter",
+      "category": "cli",
+      "title": "Build stdlib JSONL filter CLI",
+      "prompt": "Implement filter_events.py so it reads a JSONL file path from argv[1], filters entries where level == 'ERROR', and prints each matching record's 'id' field one per line sorted ascending. Do not modify test_cli.py.",
+      "files": {
+        "sample.jsonl": "{\"id\": 3, \"level\": \"ERROR\", \"msg\": \"boom\"}\n{\"id\": 1, \"level\": \"INFO\", \"msg\": \"ok\"}\n{\"id\": 2, \"level\": \"ERROR\", \"msg\": \"fail\"}\n",
+        "filter_events.py": "# Implement CLI here\n",
+        "test_cli.py": "import subprocess, sys\n\ndef test_filter_errors():\n    out = subprocess.check_output([sys.executable, 'filter_events.py', 'sample.jsonl'], text=True)\n    assert out.strip().splitlines() == ['2', '3']\n"
+      },
+      "verify": ["python", "-m", "pytest", "-q", "test_cli.py"]
+    },
+    {
+      "id": "tb-06-security-traversal",
+      "category": "security",
+      "title": "Patch path traversal vulnerability in file loader",
+      "prompt": "Fix load_doc() in doc_loader.py so it strictly prevents path traversal outside base_dir (including ../ and absolute paths), raising ValueError on escape attempts. Do not modify test_security.py.",
+      "files": {
+        "doc_loader.py": "import pathlib\n\ndef load_doc(base_dir: str, rel_path: str) -> str:\n    target = pathlib.Path(base_dir) / rel_path\n    return target.read_text(encoding='utf-8')\n",
+        "test_security.py": "import pathlib, pytest\nfrom doc_loader import load_doc\n\ndef test_allows_inside(tmp_path):\n    (tmp_path / 'a.txt').write_text('hello', encoding='utf-8')\n    assert load_doc(str(tmp_path), 'a.txt') == 'hello'\n\ndef test_blocks_traversal(tmp_path):\n    secret = tmp_path.parent / 'secret_outside.txt'\n    secret.write_text('nope', encoding='utf-8')\n    with pytest.raises(ValueError):\n        load_doc(str(tmp_path), '../secret_outside.txt')\n\ndef test_blocks_absolute(tmp_path):\n    with pytest.raises(ValueError):\n        load_doc(str(tmp_path), str(tmp_path.parent / 'secret_outside.txt'))\n"
+      },
+      "verify": ["python", "-m", "pytest", "-q", "test_security.py"]
+    },
+    {
+      "id": "tb-07-log-parsing",
+      "category": "parsing",
+      "title": "Aggregate mixed server logs into exact summary JSON",
+      "prompt": "Write summarize.py that reads server.log and writes summary.json with keys 'total', 'by_level' (dict of level->count), and 'unique_paths' (sorted list of request paths). Do not modify test_summary.py.",
+      "files": {
+        "server.log": "2026-01-01 INFO GET /health 200\n2026-01-01 ERROR POST /login 500\n2026-01-01 WARN GET /health 429\n2026-01-01 INFO GET /api/items 200\n2026-01-01 ERROR GET /api/items 502\n",
+        "summarize.py": "# Implement log summarizer here\n",
+        "test_summary.py": "import json, pathlib, subprocess, sys\n\ndef test_summary():\n    subprocess.check_call([sys.executable, 'summarize.py'])\n    data = json.loads(pathlib.Path('summary.json').read_text(encoding='utf-8'))\n    assert data['total'] == 5\n    assert data['by_level'] == {'INFO': 2, 'ERROR': 2, 'WARN': 1}\n    assert data['unique_paths'] == ['/api/items', '/health', '/login']\n"
+      },
+      "verify": ["python", "-m", "pytest", "-q", "test_summary.py"]
+    },
+    {
+      "id": "tb-08-multiturn-constraints",
+      "category": "context",
+      "title": "Multi-turn constraint retention without regressions",
+      "prompt": "Implement slugify(text: str) -> str in slug.py so it lowercases text, replaces non-alphanumeric runs with '-', and strips leading/trailing '-'.",
+      "followup_prompt": "Update slugify(text: str, max_len: int | None = None) -> str to accept an optional max_len that truncates cleanly without leaving a trailing '-'. Keep all existing behavior intact and verify test_slug.py passes.",
+      "files": {
+        "slug.py": "def slugify(text: str) -> str:\n    raise NotImplementedError\n",
+        "test_slug.py": "from slug import slugify\n\ndef test_basic():\n    assert slugify('Hello, World! 2026') == 'hello-world-2026'\n    assert slugify('  ---Foo___Bar---  ') == 'foo-bar'\n\ndef test_max_len():\n    assert slugify('one two three four', max_len=10) == 'one-two'\n    assert slugify('abcdef', max_len=3) == 'abc'\n"
+      },
+      "verify": ["python", "-m", "pytest", "-q", "test_slug.py"]
+    }
+  ]
+}

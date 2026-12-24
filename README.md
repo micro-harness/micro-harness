@@ -1,6 +1,6 @@
-# microharness v0.1.0 — Developer Experimental Preview
+# microharness v0.1.0 - Developer Experimental Preview
 
-> **WARNING — Developer Experimental Preview (Breaking Changes Expected):** `v0.1.0` is an early experimental release focused on the **Python agent harness** and the **zero-dependency TypeScript TUI**. Public Python APIs, REST/SSE event schemas, SQLite storage layout, tool signatures, and CLI flags may introduce breaking changes without prior deprecation before `v1.0.0`.
+> **WARNING - Developer Experimental Preview (Breaking Changes Expected):** `v0.1.0` is an early experimental release focused on the **Python agent harness** and the **zero-dependency TypeScript TUI**. Public Python APIs, REST/SSE event schemas, SQLite storage layout, tool signatures, and CLI flags may introduce breaking changes without prior deprecation before `v1.0.0`.
 
 Ultra-lightweight, zero-dependency Python agent runtime with 225+ built-in providers, L0-L4 SQLite memory, non-blocking fork/join swarm delegation with automatic steering, live hot-reload extensibility, Mirage image perception, self-learning user adaptation, SSE/REST streaming, and a zero-dependency TypeScript TUI.
 
@@ -204,11 +204,15 @@ python benchmarks/resource_bench.py --compare benchmarks/baseline.json
 
 ---
 
-## Terminal-Bench Results (v0.1.0)
+## Terminal-Bench & SWE-bench Results (`v0.1.0` & `v0.2.0-dev`)
 
 ![Terminal-Bench Task Score Comparison](benchmarks/benchmark_infographic_v0.1.0.jpg)
 
-Even without pairing it with expensive closed frontier models, `microharness v0.1.0` reached **66.7%** on official Terminal-Bench `tb21-code-debug` tasks and **100%** Docker setup reliability (`14/14` containers, `0` setup errors, `~34–40 MiB` RAM). See [BENCHMARK_REPORT_v0.1.0.md](BENCHMARK_REPORT_v0.1.0.md) for the full table and methodology.
+![microharness v0.1.0 vs v0.2.0-dev](benchmarks/benchmark_v010_vs_v020.jpg)
+
+- **Official SWE-bench Verified (`libragent-swe-diverse-8`, `v0.2.0-dev`)**: **75.0% (`6/8` repositories solved, `0` exceptions)** across Django, Flask, Pylint, Pytest, scikit-learn, and Sphinx.
+- **Official Terminal-Bench 2.1 (`tb21-code-debug`, `v0.1.0`)**: **66.7%** (`2/3` baseline) and **100%** Docker setup reliability (`14/14` containers, `0` setup errors, `~34-40 MiB` RAM).
+- **`v0.2.0-dev` speed & token compression**: Turn-1 `repo_pulse`, batched `read_files`/`multi_edit`, `verify_cmd` fusion, 4-pass `seek_sequence`, `run_python_batch`, read deduplication, and `microCompact` cut tool calls by up to **62.5%** and input tokens by up to **64.4%** (`73/73` Python tests, `5/5` TUI tests, `39.69 MiB` peak RSS). See [BENCHMARK_REPORT_v0.1.0.md](BENCHMARK_REPORT_v0.1.0.md) for the full tables.
 
 ---
 
@@ -228,10 +232,10 @@ Software: Python `3.11+` (core has zero pip deps). Node.js `22+` optional for th
 
 ## Documentation
 
-- [REFERENCE.md](REFERENCE.md) — Complete living manual of CLI flags, env vars, all 16 REST/SSE endpoints, 18 event types, `Runtime`/`Agent` params, 20 built-in tools, hot-reload plugin API, adaptation, and TUI shortcuts.
-- [cookbook.md](cookbook.md) — Step-by-step developer integration guide.
-- [benchmark.md](benchmark.md) — Full historical log of Runs 1-19.
-- [SOUL.md](SOUL.md) & [personality.yaml](personality.yaml) — Decoupled agent identity, voice, and per-role swarm overlays.
+- [REFERENCE.md](REFERENCE.md) - Complete living manual of CLI flags, env vars, all 16 REST/SSE endpoints, 18 event types, `Runtime`/`Agent` params, 20 built-in tools, hot-reload plugin API, adaptation, and TUI shortcuts.
+- [cookbook.md](cookbook.md) - Step-by-step developer integration guide.
+- [benchmark.md](benchmark.md) - Full historical log of Runs 1-19.
+- [SOUL.md](SOUL.md) & [personality.yaml](personality.yaml) - Decoupled agent identity, voice, and per-role swarm overlays.
 
 ---
 

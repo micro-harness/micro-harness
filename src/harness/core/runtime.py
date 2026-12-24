@@ -553,12 +553,14 @@ class Runtime:
         arch = self._resolve_architecture(agent.architecture)
         tools = self._build_tool_registry(agent)
         if self._enable_coding_tools:
+            from ..tools.code_mode import make_code_mode_tool
             from ..tools.fs import make_fs_tools
             from ..tools.shell import make_shell_tool
 
             for fspec in make_fs_tools(self._workspace_root):
                 tools.register(fspec)
             tools.register(make_shell_tool(self._workspace_root))
+            tools.register(make_code_mode_tool(self._workspace_root))
         if self._todo_store is not None:
             from ..tools.todo import make_todo_tools
 
@@ -686,6 +688,13 @@ class Runtime:
                 self._memory_manager.set_session_summary(session_id=sid, summary=title)
             await ctx.emit("session.title", {"title": title}, durable=True)
 
+        if self._enable_coding_tools and not continue_run and self._workspace_root is not None:
+            from .repo_pulse import build_repo_pulse
+
+            pulse = build_repo_pulse(self._workspace_root)
+            if pulse:
+                ctx.variables["_repo_pulse"] = pulse
+
         user_images: list[str] = []
         mirage_blocks: list[str] = []
         if images and not continue_run:
@@ -713,6 +722,13 @@ class Runtime:
             ctx.add_message(user_msg)
             if scoped_memory is not None:
                 scoped_memory.append_session_message(user_msg)
+
+        if self._enable_coding_tools and not continue_run and self._workspace_root is not None:
+            from .repo_pulse import build_repo_pulse
+
+            pulse = build_repo_pulse(self._workspace_root)
+            if pulse:
+                ctx.variables["_repo_pulse"] = pulse
 
         await ctx.emit(
             "run.start",

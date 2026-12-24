@@ -9,6 +9,7 @@ from __future__ import annotations
 import asyncio
 from collections.abc import Callable
 import inspect
+import pathlib
 from typing import Any
 
 from ..core.plugins import PluginHost
@@ -20,11 +21,12 @@ from .spill import SpillStore
 class ToolRegistry:
     """Stores ToolSpecs in an O(1) dict with reversible disposer registration."""
 
-    __slots__ = ("_tools", "_schemas_cache")
+    __slots__ = ("_tools", "_schemas_cache", "_read_cache")
 
     def __init__(self) -> None:
         self._tools: dict[str, ToolSpec] = {}
         self._schemas_cache: list[dict[str, Any]] | None = None
+        self._read_cache: dict[tuple[str, int, int], int] = {}
 
     def register(self, spec: ToolSpec | Callable[..., Any]) -> Callable[[], None]:
         ts = spec if isinstance(spec, ToolSpec) else make_tool(spec)
@@ -74,10 +76,33 @@ class ToolRegistry:
                 if not allowed:
                     return ToolResult(call_id=tc.id, name=tc.name, content="", ok=False, error=reason)
             try:
+                # Identical-read deduplication: skip re-sending unchanged file slices within the same run.
+                cache_key: tuple[str, int, int] | None = None
+                cache_mtime: int = 0
+                if tc.name == "read_file" and isinstance(tc.arguments.get("path"), str):
+                    raw_p = tc.arguments["path"]
+                    s_line = int(tc.arguments.get("start_line", 1) or 1)
+                    e_line = int(tc.arguments.get("end_line", 250) or 250)
+                    cand = pathlib.Path(raw_p)
+                    if cand.is_file():
+                        cache_mtime = cand.stat().st_mtime_ns
+                        cache_key = (str(cand.resolve()), s_line, e_line)
+                        if self._read_cache.get(cache_key) == cache_mtime:
+                            return ToolResult(
+                                call_id=tc.id,
+                                name=tc.name,
+                                content=f"[Unchanged since earlier read in this run: {raw_p} ({s_line}-{e_line})]",
+                                ok=True,
+                            )
+
                 res = spec.fn(**tc.arguments)
                 if inspect.isawaitable(res):
                     res = await asyncio.wait_for(res, timeout=spec.timeout_seconds)
                 text = res if isinstance(res, str) else str(res)
+                if cache_key is not None and cache_mtime:
+                    self._read_cache[cache_key] = cache_mtime
+                elif tc.name in ("write_file", "edit_file", "multi_edit"):
+                    self._read_cache.clear()
                 spill_ref = None
                 truncated = False
                 if spill is not None:

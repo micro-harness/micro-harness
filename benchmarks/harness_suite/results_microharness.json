@@ -1,0 +1,119 @@
+{
+  "suite": "microharness-public-bench-v1",
+  "harness_name": "microharness",
+  "model": "nvidia:nvidia/nemotron-3.5-lightning-30b-a3b",
+  "runs_per_task": 1,
+  "summary": {
+    "total_tasks": 8,
+    "total_runs": 8,
+    "passed": 8,
+    "pass_rate_pct": 100.0,
+    "mean_wall_time_s": 60.63
+  },
+  "results": [
+    {
+      "task_id": "tb-01-bugfix-calc",
+      "category": "bugfix",
+      "run": 1,
+      "passed": true,
+      "wall_time_s": 52.4,
+      "tool_calls": 12,
+      "input_tokens": 47981,
+      "output_tokens": 3086,
+      "cached_tokens": 29568,
+      "rss_mib": 39.81,
+      "verify_tail": "....                                                                     [100%]\n4 passed in 0.25s"
+    },
+    {
+      "task_id": "tb-02-feature-lru",
+      "category": "feature",
+      "run": 1,
+      "passed": true,
+      "wall_time_s": 79.66,
+      "tool_calls": 16,
+      "input_tokens": 81832,
+      "output_tokens": 3885,
+      "cached_tokens": 52800,
+      "rss_mib": 39.86,
+      "verify_tail": "...                                                                      [100%]\n3 passed in 0.32s"
+    },
+    {
+      "task_id": "tb-03-refactor-shared",
+      "category": "refactor",
+      "run": 1,
+      "passed": true,
+      "wall_time_s": 62.81,
+      "tool_calls": 19,
+      "input_tokens": 104007,
+      "output_tokens": 2792,
+      "cached_tokens": 73920,
+      "rss_mib": 39.95,
+      "verify_tail": "..                                                                       [100%]\n2 passed in 0.24s"
+    },
+    {
+      "task_id": "tb-04-error-recovery",
+      "category": "error-recovery",
+      "run": 1,
+      "passed": true,
+      "wall_time_s": 44.16,
+      "tool_calls": 12,
+      "input_tokens": 48722,
+      "output_tokens": 1136,
+      "cached_tokens": 31680,
+      "rss_mib": 39.96,
+      "verify_tail": ".                                                                        [100%]\n1 passed in 0.26s"
+    },
+    {
+      "task_id": "tb-05-cli-json-filter",
+      "category": "cli",
+      "run": 1,
+      "passed": true,
+      "wall_time_s": 44.79,
+      "tool_calls": 11,
+      "input_tokens": 48058,
+      "output_tokens": 1075,
+      "cached_tokens": 25344,
+      "rss_mib": 39.96,
+      "verify_tail": ".                                                                        [100%]\n1 passed in 0.48s"
+    },
+    {
+      "task_id": "tb-06-security-traversal",
+      "category": "security",
+      "run": 1,
+      "passed": true,
+      "wall_time_s": 23.21,
+      "tool_calls": 7,
+      "input_tokens": 29425,
+      "output_tokens": 1279,
+      "cached_tokens": 16896,
+      "rss_mib": 39.96,
+      "verify_tail": "...                                                                      [100%]\n3 passed in 0.29s"
+    },
+    {
+      "task_id": "tb-07-log-parsing",
+      "category": "parsing",
+      "run": 1,
+      "passed": true,
+      "wall_time_s": 36.09,
+      "tool_calls": 10,
+      "input_tokens": 36360,
+      "output_tokens": 1230,
+      "cached_tokens": 21120,
+      "rss_mib": 39.96,
+      "verify_tail": ".                                                                        [100%]\n1 passed in 0.74s"
+    },
+    {
+      "task_id": "tb-08-multiturn-constraints",
+      "category": "context",
+      "run": 1,
+      "passed": true,
+      "wall_time_s": 141.92,
+      "tool_calls": 24,
+      "input_tokens": 96882,
+      "output_tokens": 9782,
+      "cached_tokens": 57024,
+      "rss_mib": 39.96,
+      "verify_tail": "..                                                                       [100%]\n2 passed in 0.43s"
+    }
+  ]
+}

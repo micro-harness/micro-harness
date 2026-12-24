@@ -1,6 +1,6 @@
-# microharness v0.1.0 — Developer Experimental Preview
+# microharness v0.1.0 - Developer Experimental Preview
 
-Copyright (c) 2026 TrixSec — MIT License
+Copyright (c) 2026 TrixSec - MIT License
 
 > **Breaking Changes Notice:** `microharness v0.1.0` is a **developer experimental preview**. APIs, REST/SSE event formats, SQLite schema, tool interfaces, and CLI flags are unstable and may break in subsequent `0.x` releases without a deprecation window. Do not rely on `v0.1.0` for production workloads without pinning your version and validating upgrades.
 

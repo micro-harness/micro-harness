@@ -154,7 +154,7 @@ event: context.injection
 data: {"seq":14,"type":"context.injection","run_id":"run_...","agent_id":"web","session_id":"s1","data":{"source":"time-context","form":"snapshot","supersedes_earlier":true,"sections":[...]},"ts":...}
 ```
 
-### 2. Hierarchical Memory (L0–L4), Forgetting & Portability
+### 2. Hierarchical Memory (L0-L4), Forgetting & Portability
 ```python
 sc = rt.memory.scope(agent_id="dev", session_id="s1", shared_namespaces=("project:acme",))
 e1 = sc.upsert_entity("AcmeAPI", entity_type="service", attributes={"runtime": "Python"})

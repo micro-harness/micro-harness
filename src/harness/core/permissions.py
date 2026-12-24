@@ -140,6 +140,18 @@ def extract_paths(arguments: dict[str, Any]) -> list[str]:
         val = arguments.get(k)
         if isinstance(val, str) and val:
             found.append(val)
+    paths_val = arguments.get("paths")
+    if isinstance(paths_val, list):
+        for item in paths_val:
+            if isinstance(item, str) and item:
+                found.append(item)
+    edits_val = arguments.get("edits")
+    if isinstance(edits_val, list):
+        for item in edits_val:
+            if isinstance(item, dict):
+                p = item.get("path")
+                if isinstance(p, str) and p:
+                    found.append(p)
     return found
 
 
