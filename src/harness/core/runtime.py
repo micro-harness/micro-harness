@@ -645,7 +645,7 @@ class Runtime:
             override = self.get_active_model_override(sid)
             if not override:
                 return None
-            return override, self._get_provider(override)
+            return override, self._resolve_provider(override)
 
         ctx = ExecutionContext(
             run_id=rid,
