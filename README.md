@@ -1,3 +1,7 @@
+<p align="center">
+  <img src="assets/logo.svg" alt="Micro Harness v0.3.0" width="560" />
+</p>
+
 # microharness v0.3.0 - Developer Preview
 
 > **WARNING - Developer Preview (Breaking Changes Possible):** `microharness` (`v0.3.0`) is an active release focused on the **zero-dependency Python agent runtime** and **zero-dependency TypeScript TUI**. Public Python APIs, REST/SSE event schemas, SQLite storage layout, tool signatures, and CLI flags may evolve before `v1.0.0`.

@@ -1,0 +1,38 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 680 160" width="680" height="160" fill="none">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="140" y2="140" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#11141A"/>
+      <stop offset="100%" stop-color="#080A0D"/>
+    </linearGradient>
+    <linearGradient id="accent" x1="26" y1="26" x2="114" y2="114" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#38BDF8"/>
+      <stop offset="50%" stop-color="#10B981"/>
+      <stop offset="100%" stop-color="#22C55E"/>
+    </linearGradient>
+  </defs>
+
+  <!-- Outer card background -->
+  <rect x="2" y="2" width="676" height="156" rx="24" fill="#0B0D10" stroke="#1E242E" stroke-width="2"/>
+
+  <!-- Icon mark (left) -->
+  <g transform="translate(24, 20)">
+    <rect x="0" y="0" width="120" height="120" rx="28" fill="url(#bg)" stroke="#1E242E" stroke-width="2.5"/>
+    <path d="M26 42V30C26 27.791 27.791 26 30 26H42" stroke="#2D3748" stroke-width="3" stroke-linecap="round"/>
+    <path d="M78 26H90C92.209 26 94 27.791 94 30V42" stroke="#2D3748" stroke-width="3" stroke-linecap="round"/>
+    <path d="M94 78V90C94 92.209 92.209 94 90 94H78" stroke="#2D3748" stroke-width="3" stroke-linecap="round"/>
+    <path d="M42 94H30C27.791 94 26 92.209 26 90V78" stroke="#2D3748" stroke-width="3" stroke-linecap="round"/>
+    <path d="M35 80V44L60 66L85 44V80" stroke="url(#accent)" stroke-width="9" stroke-linecap="round" stroke-linejoin="round"/>
+    <path d="M51 80L60 71L69 80" stroke="#F8FAFC" stroke-width="5.5" stroke-linecap="round" stroke-linejoin="round"/>
+    <circle cx="60" cy="43" r="4.8" fill="#22C55E"/>
+  </g>
+
+  <!-- Wordmark -->
+  <text x="168" y="79" fill="#F8FAFC" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif" font-size="46" font-weight="700" letter-spacing="-1.2">micro<tspan fill="url(#accent)">harness</tspan></text>
+
+  <!-- Subtitle -->
+  <text x="170" y="114" fill="#94A3B8" font-family="'JetBrains Mono', 'Fira Code', ui-monospace, SFMono-Regular, monospace" font-size="14" letter-spacing="0.4">ZERO-DEPENDENCY PYTHON AGENT RUNTIME · BY TRIXSEC</text>
+
+  <!-- Version pill -->
+  <rect x="562" y="45" width="84" height="30" rx="15" fill="#0F291E" stroke="#22C55E" stroke-opacity="0.45" stroke-width="1.5"/>
+  <text x="604" y="65" text-anchor="middle" fill="#4ADE80" font-family="'JetBrains Mono', ui-monospace, monospace" font-size="13" font-weight="600">v0.3.0</text>
+</svg>
