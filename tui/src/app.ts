@@ -379,8 +379,11 @@ export class OpenCodeTUI {
     out.write('\x1b[?1049h\x1b[?1000h\x1b[?1002h\x1b[?1003h\x1b[?1006h\x1b[?25l');
 
     const onData = (chunk: string) => {
-      this.resetIdleRecapTimer();
       for (const ev of parseInputChunk(chunk)) {
+        // Only reset idle recap timer on real user activity, not stray mouse moves (?1003h)
+        if (ev.kind !== 'mouse' || (ev.action !== 'move' && ev.action !== 'release')) {
+          this.resetIdleRecapTimer();
+        }
         this.handleInput(ev);
       }
     };
@@ -433,7 +436,9 @@ export class OpenCodeTUI {
 
   private resetIdleRecapTimer(): void {
     if (this.idleRecapTimer) clearTimeout(this.idleRecapTimer);
-    if (!this.recapEnabled || !this.running) return;
+    if (!this.recapEnabled || !this.running || this.streaming) return;
+    const rawMs = Number(process.env.MICRO_HARNESS_RECAP_IDLE_MS ?? '');
+    const idleMs = Number.isFinite(rawMs) && rawMs >= 5_000 ? rawMs : 90_000;
     this.idleRecapTimer = setTimeout(() => {
       this.idleRecapTimer = null;
       if (!this.running || this.streaming || !this.recapEnabled || this.recapSentForTurn) return;
@@ -448,7 +453,7 @@ export class OpenCodeTUI {
           this.scheduleRender();
         }
       }).catch(() => {});
-    }, 5 * 60_000);
+    }, idleMs);
   }
 
   private quit(): void {
@@ -1087,6 +1092,8 @@ export class OpenCodeTUI {
       this.lastLatencyMs = Math.round(performance.now() - this.streamStartedAt);
       this.agentState = 'Idle';
       this.statusText = `Idle · ${this.lastLatencyMs}ms`;
+      this.recapSentForTurn = false;
+      this.resetIdleRecapTimer();
       this.scheduleRender();
     }
   }
