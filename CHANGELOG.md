@@ -2,6 +2,14 @@
 
 All notable changes to **Micro Harness** (`microharness`) by **TrixSec** are documented in this file.
 
+## [0.3.1] - 2026-12-26
+
+### Added
+- **SVG brand assets**: Added `assets/logo.svg` and `assets/logo-mark.svg` and embedded the logo header in `README.md`.
+
+### Fixed
+- **TUI idle session recap (`tui/src/app.ts`)**: Re-armed the idle recap timer cleanly after each completed turn instead of only on `run.start`, ignored stray mouse-move/release events (`?1003h`) so cursor movement doesn't reset the timer, and reduced default idle delay from 5 minutes to 90 seconds (configurable via `MICRO_HARNESS_RECAP_IDLE_MS`).
+
 ## [0.3.0] - 2026-12-26
 
 *67 tracked files changed (+4,569 / -978 lines) plus 13 new runtime/test modules since `v0.2.0-dev`.*

@@ -1,6 +1,6 @@
 {
   "name": "@micro-harness/tui",
-  "version": "0.3.0",
+  "version": "0.3.1",
   "private": true,
   "type": "module",
   "description": "Production TypeScript terminal UI for micro-harness SSE/REST backend.",

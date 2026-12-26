@@ -2,15 +2,15 @@
   <img src="assets/logo.svg" alt="Micro Harness" width="540" />
 </p>
 
-# microharness v0.3.0 - Developer Preview
+# microharness v0.3.1 - Developer Preview
 
-> **WARNING - Developer Preview (Breaking Changes Possible):** `microharness` (`v0.3.0`) is an active release focused on the **zero-dependency Python agent runtime** and **zero-dependency TypeScript TUI**. Public Python APIs, REST/SSE event schemas, SQLite storage layout, tool signatures, and CLI flags may evolve before `v1.0.0`.
+> **WARNING - Developer Preview (Breaking Changes Possible):** `microharness` (`v0.3.1`) is an active release focused on the **zero-dependency Python agent runtime** and **zero-dependency TypeScript TUI**. Public Python APIs, REST/SSE event schemas, SQLite storage layout, tool signatures, and CLI flags may evolve before `v1.0.0`.
 
 Ultra-lightweight, zero-dependency Python agent runtime by **TrixSec** with 225+ built-in providers, grounded non-hallucinating `MEMORY.md`, deferred `tool_search`, headless CDP browser automation, blocking `ask_user` prompts, non-blocking swarm delegation with live steering, idle session recaps, per-model effort tiers, Mirage image perception, SSE/REST streaming, and a zero-dependency TypeScript TUI.
 
 [![Python](https://img.shields.io/badge/python-3.11%2B-blue.svg)](https://www.python.org/)
 [![Dependencies](https://img.shields.io/badge/runtime%20deps-0-brightgreen.svg)](#minimum-and-peak-system-requirements)
-[![Version: v0.3.0](https://img.shields.io/badge/version-v0.3.0-purple.svg)](pyproject.toml)
+[![Version: v0.3.1](https://img.shields.io/badge/version-v0.3.1-purple.svg)](pyproject.toml)
 [![License: MIT](https://img.shields.io/badge/license-MIT-yellow.svg)](LICENSE)
 [![Stars](https://img.shields.io/github/stars/micro-harness/micro-harness?style=social)](https://github.com/micro-harness/micro-harness)
 [![Views](https://hits.sh/github.com/micro-harness/micro-harness.svg?label=views&color=555555)](https://hits.sh/github.com/micro-harness/micro-harness/)
