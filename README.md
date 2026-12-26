@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="assets/logo.svg" alt="Micro Harness v0.3.0" width="560" />
+  <img src="assets/logo.svg" alt="Micro Harness" width="540" />
 </p>
 
 # microharness v0.3.0 - Developer Preview

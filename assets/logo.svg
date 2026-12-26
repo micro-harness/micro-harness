@@ -1,4 +1,4 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 680 160" width="680" height="160" fill="none">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 620 160" width="620" height="160" fill="none">
   <defs>
     <linearGradient id="bg" x1="0" y1="0" x2="140" y2="140" gradientUnits="userSpaceOnUse">
       <stop offset="0%" stop-color="#11141A"/>
@@ -12,7 +12,7 @@
   </defs>
 
   <!-- Outer card background -->
-  <rect x="2" y="2" width="676" height="156" rx="24" fill="#0B0D10" stroke="#1E242E" stroke-width="2"/>
+  <rect x="2" y="2" width="616" height="156" rx="24" fill="#0B0D10" stroke="#1E242E" stroke-width="2"/>
 
   <!-- Icon mark (left) -->
   <g transform="translate(24, 20)">
@@ -31,8 +31,4 @@
 
   <!-- Subtitle -->
   <text x="170" y="114" fill="#94A3B8" font-family="'JetBrains Mono', 'Fira Code', ui-monospace, SFMono-Regular, monospace" font-size="14" letter-spacing="0.4">ZERO-DEPENDENCY PYTHON AGENT RUNTIME · BY TRIXSEC</text>
-
-  <!-- Version pill -->
-  <rect x="562" y="45" width="84" height="30" rx="15" fill="#0F291E" stroke="#22C55E" stroke-opacity="0.45" stroke-width="1.5"/>
-  <text x="604" y="65" text-anchor="middle" fill="#4ADE80" font-family="'JetBrains Mono', ui-monospace, monospace" font-size="13" font-weight="600">v0.3.0</text>
 </svg>
