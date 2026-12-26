@@ -1,8 +1,8 @@
 # Copyright (c) 2026 TrixSec
 # Licensed under the MIT License. See LICENSE file for details.
-# File: harness/providers/catalog.py - Lazy O(1) catalog loader for 225+ built-in providers (seeded from evan).
+# File: harness/providers/catalog.py - Lazy O(1) catalog loader for 225+ built-in providers.
 
-"""Lazy O(1) catalog loader for 225+ built-in providers (seeded from evan).
+"""Lazy O(1) catalog loader for 225+ built-in providers.
 
 No HTTP client or vendor SDK is imported until a provider is actually invoked.
 """
@@ -109,7 +109,7 @@ def record_context_window(provider_id: str, model_id: str, context_window: int) 
 
 
 def resolve_context_window(provider_id: str, model_id: str) -> int:
-    """Resolve context window using deepseek-harness order (no hardcoded family guesses):
+    """Resolve context window in strict precedence order (no hardcoded family guesses):
     1. Live provider `/models` metadata or explicit user override (`_LIVE_CONTEXT_WINDOWS`)
     2. Built-in `catalog.json` exact provider + model match
     3. Built-in `catalog.json` cross-catalog exact or bare model id match

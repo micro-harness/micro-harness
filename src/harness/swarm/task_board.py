@@ -1,8 +1,8 @@
 # Copyright (c) 2026 TrixSec
 # Licensed under the MIT License. See LICENSE file for details.
-# File: harness/swarm/task_board.py - Compare-and-set (CAS) shared TaskBoard adapted from deepseek-harness agent-team.
+# File: harness/swarm/task_board.py - Compare-and-set (CAS) shared TaskBoard.
 
-"""Compare-and-set (CAS) shared TaskBoard adapted from deepseek-harness agent-team.
+"""Compare-and-set (CAS) shared TaskBoard.
 
 Features:
 - Monotonic revision checks prevent stale updates from overwriting newer state.

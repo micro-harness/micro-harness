@@ -34,6 +34,13 @@ from .registry import LogicalAgentRegistry
 # injects completed results into the parent (never into sibling children).
 _IN_CHILD_SUBAGENT: ContextVar[bool] = ContextVar("_micro_harness_in_child", default=False)
 
+BUILTIN_AGENT_PRESETS: dict[str, str] = {
+    "explore": "Read-only codebase exploration specialist: find files, search symbols, and report exact paths and line ranges.",
+    "plan": "Software architect specialist: design concise implementation plans with exact file targets and tradeoffs.",
+    "verification": "Verification specialist: run tests/checks on completed work and report exact pass/fail evidence.",
+    "general": "General-purpose subagent for isolated multi-step tasks.",
+}
+
 
 @dataclass(slots=True)
 class SubagentHandle:
@@ -191,7 +198,14 @@ class SubagentDelegator:
             )
         )
 
-    async def spawn(self, task: str, *, role: str = "specialist", label: str = "") -> SubagentHandle:
+    async def spawn(
+        self,
+        task: str,
+        *,
+        role: str = "specialist",
+        label: str = "",
+        fork_context: bool = False,
+    ) -> SubagentHandle:
         tid = new_id("sub")
         aid = f"sub_{role.lower().replace(' ', '_')[:20]}"
         sid = f"sess_{tid}"
@@ -204,6 +218,13 @@ class SubagentDelegator:
             from ..core.soul import compose_system_prompt
 
             base_instructions = compose_system_prompt(base_instructions, self.soul_profile, role=role)
+        if fork_context and self._parent_session_id and getattr(self.runtime, "_memory_manager", None) is not None:
+            parent_msgs = self.runtime._memory_manager.recent_session_messages(session_id=self._parent_session_id, limit=16)
+            if parent_msgs:
+                child_mem = self.runtime._memory_manager.scope(agent_id=aid, session_id=sid)
+                child_mem.ensure_session()
+                for pm in parent_msgs[-16:]:
+                    child_mem.append_session_message(pm)
         child = Agent(
             id=aid,
             model=self.default_model,
@@ -295,9 +316,20 @@ class SubagentDelegator:
         delegator = self
 
         @make_tool
-        async def spawn_subagent(task: str, role: str = "specialist", label: str = "") -> str:
-            """Launch a real subagent in the background (NON-BLOCKING). Returns task_id immediately so you can do your own work in parallel before calling wait_for_subagent."""
-            h = await delegator.spawn(task, role=role, label=label)
+        async def spawn_subagent(
+            task: str,
+            role: str = "specialist",
+            label: str = "",
+            fork_context: bool = False,
+        ) -> str:
+            """Launch a new background subagent to handle complex, independent multi-step tasks.
+
+            Reach for this when you have independent work to run in parallel or when answering would mean reading across several files.
+            Do the work yourself when it is a handful of tool calls or a lookup whose target you already know; when in doubt, don't spawn.
+            Brief it like a peer: state the goal, what you ruled out, and point at exact files. Set `fork_context=True` to inherit your conversation context.
+            Subagents run in the background; continue your own parallel work and use `wait_for_subagent` only when ready to combine results.
+            """
+            h = await delegator.spawn(task, role=role, label=label, fork_context=fork_context)
             return (
                 f"STARTED task_id={h.task_id} role={h.role} label={h.label} status=running. "
                 "Continue your own parallel task now, then call wait_for_subagent(task_id) when ready to combine results."
@@ -335,7 +367,7 @@ class SubagentDelegator:
 
         @make_tool
         def interrupt_subagent(task_id: str) -> str:
-            """Interrupt a running delegated subagent (`evan` `interrupt_agent` pattern)."""
+            """Interrupt a running delegated subagent."""
             h = delegator.handles.get(task_id)
             if h is None:
                 return f"ERROR: Unknown task_id={task_id}"

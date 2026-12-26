@@ -1,10 +1,10 @@
 # Copyright (c) 2026 TrixSec
 # Licensed under the MIT License. See LICENSE file for details.
-# File: harness/core/checkpoints.py - Throttled projection cache and atomic durability checkpoints (adapted from dsh-base).
+# File: harness/core/checkpoints.py - Throttled projection cache and atomic durability checkpoints.
 
-"""Throttled projection cache and atomic durability checkpoints (adapted from dsh-base).
+"""Throttled projection cache and atomic durability checkpoints.
 
-Matches dsh-base defaults:
+Default settings:
 - ProjectionCache flushes every `write_every_events = 200` OR `write_interval_seconds = 5.0`.
 - CheckpointStore writes atomic JSON snapshots via temp-file replace.
 """

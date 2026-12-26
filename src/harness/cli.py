@@ -81,7 +81,7 @@ async def _chat_loop(rt: Runtime, agent: Agent, *, session_id: str) -> int:
     compactor = ContextCompactor()
     compactor.attach(rt.plugins)
     print(f"micro-harness interactive TUI (session={session_id}, model={agent.model})")
-    print("Commands: /permission <mode> | /sessions | /consolidate | /exit")
+    print("Commands: /permission <mode> | /permissions [mode|allow|deny|remove] | /sessions | /consolidate | /exit")
     while True:
         try:
             line = await asyncio.to_thread(input, "\n> ")
@@ -93,6 +93,12 @@ async def _chat_loop(rt: Runtime, agent: Agent, *, session_id: str) -> int:
             continue
         if text in ("/exit", "/quit"):
             break
+        if text.startswith("/permissions"):
+            from .core.commands import execute_slash_command
+
+            result = await execute_slash_command(text, runtime=rt, session_id=session_id, agent=agent)
+            print(result.get("output") or result.get("error", "Permission command completed."))
+            continue
         if text.startswith("/permission "):
             mode = text.split(" ", 1)[1].strip()
             try:
@@ -151,7 +157,12 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--storage", default=None, help="Directory for persistent SQLite memory")
     parser.add_argument("--session", default=None, help="Session ID to resume or create")
     parser.add_argument("--permission", default="workspace-write", help="read-only | workspace-write | full-access")
-    parser.add_argument("--coding-tools", action="store_true", help="Enable built-in fs and shell tools")
+    parser.add_argument(
+        "--coding-tools",
+        action=argparse.BooleanOptionalAction,
+        default=True,
+        help="Enable built-in fs and shell tools (enabled by default; use --no-coding-tools to disable)",
+    )
     parser.add_argument("--max-steps", type=int, default=32, help="Maximum ReAct steps per turn")
     parser.add_argument("--max-tokens", type=int, default=200_000, help="Maximum cumulative tokens per turn")
     parser.add_argument("--max-wall-seconds", type=float, default=None, help="Soft/hard wall-clock budget in seconds")

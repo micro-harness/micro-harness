@@ -1,8 +1,8 @@
 # Copyright (c) 2026 TrixSec
 # Licensed under the MIT License. See LICENSE file for details.
-# File: harness/core/instructions.py - Workspace instruction loader adapted from deepseek-harness/packages/context/agent-instructions.
+# File: harness/core/instructions.py - Workspace instruction loader.
 
-"""Workspace instruction loader adapted from deepseek-harness/packages/context/agent-instructions.
+"""Workspace instruction loader.
 
 Features:
 - Climbs from `workspace_root` to the nearest `.git` project root marker.
@@ -77,8 +77,11 @@ class AgentInstructionsPlugin:
         entries: list[tuple[str, str]] = []
 
         for d in dirs:
-            for name in (*self.candidates, *self.local_candidates):
-                path = d / name
+            candidates = [*(d / n for n in (*self.candidates, *self.local_candidates))]
+            rules_dir = d / ".claude" / "rules"
+            if rules_dir.is_dir():
+                candidates.extend(sorted(rules_dir.glob("*.md")))
+            for path in candidates:
                 if not path.is_file():
                     continue
                 try:

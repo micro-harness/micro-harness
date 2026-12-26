@@ -69,8 +69,19 @@ _PUNCT_TRANS = str.maketrans(
 )
 
 
+def _normalize_msys_path(raw_path: str) -> str:
+    """Convert Git Bash / MSYS paths like `/c/Users/...` to `C:\\Users\\...` on Windows."""
+    if os.name == "nt" and raw_path:
+        m = re.match(r"^/([a-zA-Z])(?:/(.*))?$", raw_path.strip())
+        if m:
+            drive = m.group(1).upper()
+            rest = (m.group(2) or "").replace("/", "\\")
+            return f"{drive}:\\{rest}"
+    return raw_path
+
+
 def _resolve(root: pathlib.Path, raw_path: str) -> pathlib.Path:
-    p = pathlib.Path(raw_path)
+    p = pathlib.Path(_normalize_msys_path(raw_path))
     return p.resolve() if p.is_absolute() else (root / p).resolve()
 
 
@@ -213,18 +224,41 @@ def _apply_edit(fpath: pathlib.Path, target: str, replacement: str) -> tuple[str
 
 def make_fs_tools(workspace_root: pathlib.Path) -> tuple[ToolSpec, ...]:
     root = workspace_root.resolve()
+    read_file_state: dict[str, int] = {}
 
-    def read_file(path: str, start_line: int = 1, end_line: int = 250) -> str:
+    def _record_read(fpath: pathlib.Path) -> None:
+        try:
+            read_file_state[str(fpath.resolve())] = fpath.stat().st_mtime_ns
+        except OSError:
+            pass
+
+    def _check_not_stale(fpath: pathlib.Path) -> None:
+        key = str(fpath.resolve())
+        prev = read_file_state.get(key)
+        if prev is None or not fpath.is_file():
+            return
+        try:
+            cur = fpath.stat().st_mtime_ns
+        except OSError:
+            return
+        if cur != prev:
+            raise ValueError(
+                f"File has been modified externally since it was last read: {fpath}. "
+                "Call `read_file` again before editing."
+            )
+
+    def read_file(path: str, start_line: int = 1, end_line: int = 2000) -> str:
         """Read a UTF-8 text file with 1-indexed inclusive line numbers."""
         target = _resolve(root, path)
         if not target.is_file():
             raise FileNotFoundError(f"File not found: {path}")
+        _record_read(target)
         lines = target.read_text(encoding="utf-8", errors="replace").splitlines()
         s = max(1, start_line) - 1
         e = min(len(lines), max(s + 1, end_line))
         return "\n".join(f"{i + 1}: {lines[i]}" for i in range(s, e))
 
-    def read_files(paths: list[str], start_line: int = 1, end_line: int = 250) -> str:
+    def read_files(paths: list[str], start_line: int = 1, end_line: int = 2000) -> str:
         """Read multiple UTF-8 text files in one batched call."""
         if isinstance(paths, str):
             raw_s = paths.strip()
@@ -245,18 +279,39 @@ def make_fs_tools(workspace_root: pathlib.Path) -> tuple[ToolSpec, ...]:
     def write_file(path: str, content: str, verify_cmd: str = "") -> str:
         """Write UTF-8 text to `path`, run syntax check, and optionally run `verify_cmd`."""
         target = _resolve(root, path)
+        _check_not_stale(target)
         target.parent.mkdir(parents=True, exist_ok=True)
         target.write_text(content, encoding="utf-8")
+        _record_read(target)
         syntax = _check_syntax(target, content)
         verify = _run_verify(root, verify_cmd) if not syntax else ""
         return f"Wrote {len(content.encode('utf-8'))} bytes to {target}{syntax}{verify}"
 
-    def edit_file(path: str, target: str, replacement: str, verify_cmd: str = "") -> str:
+    def edit_file(
+        path: str,
+        target: str,
+        replacement: str,
+        verify_cmd: str = "",
+        replace_all: bool = False,
+    ) -> str:
         """Replace `target` with `replacement` in `path` (4-pass fuzzy match + syntax + optional verify_cmd)."""
         fpath = _resolve(root, path)
         if not fpath.is_file():
             raise FileNotFoundError(f"File not found: {path}")
+        _check_not_stale(fpath)
+        if replace_all:
+            raw = fpath.read_text(encoding="utf-8", errors="replace")
+            count = raw.count(target)
+            if count == 0:
+                raise ValueError(f"Target substring not found in {fpath}")
+            updated = raw.replace(target, replacement)
+            fpath.write_text(updated, encoding="utf-8")
+            _record_read(fpath)
+            syntax = _check_syntax(fpath, updated)
+            verify = _run_verify(root, verify_cmd) if not syntax else ""
+            return f"Replaced {count} occurrences in {fpath}{syntax}{verify}"
         ctx, syntax = _apply_edit(fpath, target, replacement)
+        _record_read(fpath)
         verify = _run_verify(root, verify_cmd) if not syntax else ""
         return f"Replaced 1 occurrence in {fpath}\n{ctx}{syntax}{verify}"
 
@@ -339,35 +394,50 @@ def make_fs_tools(workspace_root: pathlib.Path) -> tuple[ToolSpec, ...]:
         verify = _run_verify(root, verify_cmd) if (verify_cmd and not syntax) else ""
         return f"Applied {applied} hunk(s) to {fpath}{syntax}{verify}"
 
-    def glob_files(pattern: str = "*", max_results: int = 100) -> str:
-        """Find files under workspace matching glob `pattern`."""
+    def glob_files(pattern: str = "*", max_results: int = 250, path: str = "") -> str:
+        """Find files under workspace (or optional `path`) matching glob `pattern`."""
+        search_root = _resolve(root, path) if path and path.strip() else root
+        if not search_root.exists():
+            return f"ERROR: directory not found: {path}"
         matches: list[str] = []
-        cap = max(1, min(max_results, 500))
-        for dirpath, dirnames, filenames in os.walk(root):
+        cap = max(1, min(max_results, 1000))
+        for dirpath, dirnames, filenames in os.walk(search_root):
             dirnames[:] = [d for d in dirnames if d not in _SKIP_DIRS]
             base = pathlib.Path(dirpath)
             for fname in filenames:
-                rel = (base / fname).relative_to(root).as_posix()
+                rel = (base / fname).relative_to(search_root).as_posix()
                 if fnmatch.fnmatch(rel, pattern) or fnmatch.fnmatch(fname, pattern):
                     matches.append(rel)
                     if len(matches) >= cap:
                         return "\n".join(matches) + f"\n... [capped at {cap}]"
         return "\n".join(matches) if matches else "(no matches)"
 
-    def grep_text(pattern: str, glob: str = "*", max_matches: int = 50, context_lines: int = 0) -> str:
-        """Search workspace files with regex `pattern` and optional `context_lines`."""
+    def grep_text(pattern: str, glob: str = "*", max_matches: int = 250, context_lines: int = 0, path: str = "") -> str:
+        """Search workspace (or optional `path`) with regex `pattern` and optional `context_lines`."""
+        search_root = _resolve(root, path) if path and path.strip() else root
+        if not search_root.exists():
+            return f"ERROR: path not found: {path}"
         regex = re.compile(pattern)
         hits: list[str] = []
-        cap = max(1, min(max_matches, 200))
+        cap = max(1, min(max_matches, 1000))
         ctx_n = max(0, min(context_lines, 5))
-        for dirpath, dirnames, filenames in os.walk(root):
+        if search_root.is_file():
+            file_iter = [(search_root.parent, [search_root.name])]
+        else:
+            file_iter = None
+        walker = (
+            ((str(p), [], fns) for p, fns in file_iter)
+            if file_iter is not None
+            else os.walk(search_root)
+        )
+        for dirpath, dirnames, filenames in walker:
             dirnames[:] = [d for d in dirnames if d not in _SKIP_DIRS]
             base = pathlib.Path(dirpath)
             for fname in filenames:
-                rel = (base / fname).relative_to(root).as_posix()
+                fpath = base / fname
+                rel = fname if search_root.is_file() else fpath.relative_to(search_root).as_posix()
                 if glob != "*" and not (fnmatch.fnmatch(rel, glob) or fnmatch.fnmatch(fname, glob)):
                     continue
-                fpath = base / fname
                 try:
                     if fpath.stat().st_size > 1_000_000:
                         continue
@@ -377,11 +447,11 @@ def make_fs_tools(workspace_root: pathlib.Path) -> tuple[ToolSpec, ...]:
                 for idx, line in enumerate(lines, 1):
                     if regex.search(line):
                         if ctx_n == 0:
-                            hits.append(f"{rel}:{idx}: {line[:180]}")
+                            hits.append(f"{rel}:{idx}: {line[:500]}")
                         else:
                             lo = max(1, idx - ctx_n)
                             hi = min(len(lines), idx + ctx_n)
-                            snippet = "\n".join(f"  {j}: {lines[j - 1][:180]}" for j in range(lo, hi + 1))
+                            snippet = "\n".join(f"  {j}: {lines[j - 1][:500]}" for j in range(lo, hi + 1))
                             hits.append(f"{rel}:{idx}:\n{snippet}")
                         if len(hits) >= cap:
                             return "\n".join(hits) + f"\n... [capped at {cap}]"
@@ -458,7 +528,12 @@ def make_fs_tools(workspace_root: pathlib.Path) -> tuple[ToolSpec, ...]:
         ToolSpec(
             name="read_file",
             fn=read_file,
-            description="Read a UTF-8 file with line numbers.",
+            description=(
+                "Reads a file from the local filesystem.\n\n"
+                "- When you already know which part of the file you need, only read that part with `start_line` and `end_line`.\n"
+                "- Results are returned with line numbers starting at 1.\n"
+                "- Do NOT re-read a file you just edited to verify — `edit_file`/`write_file` would have errored if the change failed."
+            ),
             parameters=_schema(
                 {"path": {"type": "string"}, "start_line": {"type": "integer"}, "end_line": {"type": "integer"}},
                 ["path"],
@@ -482,7 +557,10 @@ def make_fs_tools(workspace_root: pathlib.Path) -> tuple[ToolSpec, ...]:
         ToolSpec(
             name="write_file",
             fn=write_file,
-            description="Write UTF-8 content to a file path (with syntax check and optional verify_cmd).",
+            description=(
+                "Writes a file to the local filesystem, overwriting if one exists (with syntax check and optional verify_cmd).\n\n"
+                "When to use: creating a new file, or fully replacing one you've already read. For partial changes, use `edit_file` instead."
+            ),
             parameters=_schema(
                 {"path": {"type": "string"}, "content": {"type": "string"}, "verify_cmd": {"type": "string"}},
                 ["path", "content"],
@@ -492,13 +570,18 @@ def make_fs_tools(workspace_root: pathlib.Path) -> tuple[ToolSpec, ...]:
         ToolSpec(
             name="edit_file",
             fn=edit_file,
-            description="Replace target text in a file (4-pass fuzzy match, syntax check, optional verify_cmd).",
+            description=(
+                "Performs exact string replacement in a file (with 4-pass fuzzy fallback, syntax check, and optional verify_cmd).\n\n"
+                "- Read the file in this conversation before editing.\n"
+                "- `target` must match the file accurately, including indentation, and be unique."
+            ),
             parameters=_schema(
                 {
                     "path": {"type": "string"},
                     "target": {"type": "string"},
                     "replacement": {"type": "string"},
                     "verify_cmd": {"type": "string"},
+                    "replace_all": {"type": "boolean"},
                 },
                 ["path", "target", "replacement"],
             ),
@@ -531,17 +614,18 @@ def make_fs_tools(workspace_root: pathlib.Path) -> tuple[ToolSpec, ...]:
         ToolSpec(
             name="glob_files",
             fn=glob_files,
-            description="List files matching a glob pattern inside the workspace.",
-            parameters=_schema({"pattern": {"type": "string"}, "max_results": {"type": "integer"}}, []),
+            description='Fast file pattern matching. Supports glob patterns like "**/*.js" or "src/**/*.ts" in the workspace or optional `path`.',
+            parameters=_schema({"pattern": {"type": "string"}, "path": {"type": "string"}, "max_results": {"type": "integer"}}, []),
             access="read",
         ),
         ToolSpec(
             name="grep_text",
             fn=grep_text,
-            description="Search files in the workspace using regex (+ optional context_lines).",
+            description="Content search using regex (+ optional `path` and `context_lines`). Prefer this over `grep`/`rg` via `run_shell`.",
             parameters=_schema(
                 {
                     "pattern": {"type": "string"},
+                    "path": {"type": "string"},
                     "glob": {"type": "string"},
                     "max_matches": {"type": "integer"},
                     "context_lines": {"type": "integer"},

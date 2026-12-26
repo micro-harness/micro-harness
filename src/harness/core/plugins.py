@@ -3,8 +3,6 @@
 # File: harness/core/plugins.py - Effect-based plugin registry and async waterfall hook chain.
 
 """Effect-based plugin registry and async waterfall hook chain.
-
-Inspired by deepseek-harness (Cordis): every registration returns a Disposer
 callable so plugins mount and unmount cleanly in O(1) amortized time.
 """
 

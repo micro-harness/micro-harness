@@ -24,8 +24,10 @@ class HarnessConfig:
     time_refresh_interval_ms: int = 600_000
     agent_instructions: bool = False
     agent_instructions_max_bytes: int = 65_536
-    enable_todo: bool = False
-    enable_coding_tools: bool = False
+    enable_todo: bool = True
+    enable_coding_tools: bool = True
+    enable_web_tools: bool = True
+    enable_delegation: bool = True
     repeat_guard: bool = False
     mirage_enabled: bool = False
     spill_threshold_bytes: int = 16_384

@@ -1,8 +1,8 @@
 # Copyright (c) 2026 TrixSec
 # Licensed under the MIT License. See LICENSE file for details.
-# File: harness/core/approval.py - Interactive approval gate and ask_user_question tool (adapted from deepseek-harness).
+# File: harness/core/approval.py - Interactive approval gate and ask_user_question tool.
 
-"""Interactive approval gate and ask_user_question tool (adapted from deepseek-harness)."""
+"""Interactive approval gate and ask_user_question tool."""
 
 from __future__ import annotations
 

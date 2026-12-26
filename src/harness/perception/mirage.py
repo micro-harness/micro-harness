@@ -4,7 +4,7 @@
 
 """Built-in Mirage image handling pipeline with content-addressed caching.
 
-Patterns adapted from `evan/plugins/evan-perception/mcp/`:
+Patterns
 - Pure-stdlib magic-byte detection (`png`, `jpeg`, `gif`, `webp`) and dimensions.
 - SHA-256 content-addressed `image_id` (`img_<12hex>`) stored in SQLite WAL.
 - Untrusted visual text prompt-injection scan (warnings attached as metadata).
@@ -231,7 +231,7 @@ async def offload_oldest_images(
 ) -> int:
     """Replace oldest direct `Message.images` with cached Mirage text placeholders.
 
-    Mirrors deepseek-harness `compaction-image-offload` when a vision route hits budget.
+    Offload historical images when a vision route approaches context budget.
     """
     candidates = [m for m in messages if getattr(m, "images", None)]
     if len(candidates) <= keep_latest:

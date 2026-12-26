@@ -1,12 +1,12 @@
-# microharness v0.2.0-dev - Developer Experimental Preview
+# microharness v0.3.0 - Developer Preview
 
-> **WARNING - Developer Experimental Preview (Breaking Changes Expected):** `microharness` (`v0.2.0-dev` on `main`, `v0.1.0` tagged release) is an early experimental release focused on the **Python agent harness** and the **zero-dependency TypeScript TUI**. Public Python APIs, REST/SSE event schemas, SQLite storage layout, tool signatures, and CLI flags may introduce breaking changes without prior deprecation before `v1.0.0`.
+> **WARNING - Developer Preview (Breaking Changes Possible):** `microharness` (`v0.3.0`) is an active release focused on the **zero-dependency Python agent runtime** and **zero-dependency TypeScript TUI**. Public Python APIs, REST/SSE event schemas, SQLite storage layout, tool signatures, and CLI flags may evolve before `v1.0.0`.
 
-Ultra-lightweight, zero-dependency Python agent runtime with 225+ built-in providers, L0-L4 SQLite memory, non-blocking fork/join swarm delegation with automatic steering, live hot-reload extensibility, Mirage image perception, self-learning user adaptation, SSE/REST streaming, and a zero-dependency TypeScript TUI.
+Ultra-lightweight, zero-dependency Python agent runtime by **TrixSec** with 225+ built-in providers, grounded non-hallucinating `MEMORY.md`, deferred `tool_search`, headless CDP browser automation, blocking `ask_user` prompts, non-blocking swarm delegation with live steering, idle session recaps, per-model effort tiers, Mirage image perception, SSE/REST streaming, and a zero-dependency TypeScript TUI.
 
 [![Python](https://img.shields.io/badge/python-3.11%2B-blue.svg)](https://www.python.org/)
 [![Dependencies](https://img.shields.io/badge/runtime%20deps-0-brightgreen.svg)](#minimum-and-peak-system-requirements)
-[![Version: v0.2.0-dev](https://img.shields.io/badge/version-v0.2.0--dev-purple.svg)](pyproject.toml)
+[![Version: v0.3.0](https://img.shields.io/badge/version-v0.3.0-purple.svg)](pyproject.toml)
 [![License: MIT](https://img.shields.io/badge/license-MIT-yellow.svg)](LICENSE)
 [![Stars](https://img.shields.io/github/stars/micro-harness/micro-harness?style=social)](https://github.com/micro-harness/micro-harness)
 [![Views](https://hits.sh/github.com/micro-harness/micro-harness.svg?label=views&color=555555)](https://hits.sh/github.com/micro-harness/micro-harness/)
@@ -16,15 +16,16 @@ Ultra-lightweight, zero-dependency Python agent runtime with 225+ built-in provi
 ## Highlights
 
 - **Zero required dependencies**: Pure Python stdlib core (`dependencies = []`). Node.js `22+` optional for the zero-`node_modules` TypeScript TUI.
-- **225 built-in providers / 1,708 models**: Lazy `O(1)` catalog loader with OpenAI-compatible, native Anthropic, and native Google transports.
-- **23 built-in tools**: Files (`read_file`, `read_files`, `write_file`, `edit_file`, `multi_edit`, `glob_files`, `grep_text`), execution (`run_shell`, `run_python_batch`), web (`web_fetch`), planning/goals (`todo_write`, `todo_read`, `update_goal`, `get_goal`), async delegation (`spawn_subagent`, `check_subagent`, `wait_for_subagent`), and extension management (`install_plugin`, `toggle_plugin`, `list_plugins`, `install_mcp`, `toggle_mcp`, `list_mcps`).
-- **Non-blocking swarm delegation + automatic steering**: Parents fork child agents asynchronously, keep working in parallel, and receive early or post-turn `<subagent_completion>` injections automatically via `agent/pre-step`.
+- **225 built-in providers / 1,708 models**: Lazy `O(1)` catalog loader with OpenAI-compatible, native Anthropic (3-breakpoint ephemeral prompt caching), and native Google transports, plus per-model reasoning effort tiers (`off`, `low`, `medium`, `high`, `xhigh`, `max`).
+- **Deferred tool discovery (`tool_search`)**: Core file, shell, search, and interaction tools load immediately while 18+ extended tools (`web_fetch`, `web_search`, `browser`, `lsp_*`, `task_*`, `team_*`, `send_message`, `monitor`, `config_manage`, `schedule_wakeup`, MCP resources, etc.) stay deferred until requested—keeping Turn 1 context lean.
+- **Grounded, non-hallucinating `MEMORY.md` (v0.3.0)**: Dual-scope (`global` + `workspace`) typed Markdown notes (`user`, `feedback`, `project`, `reference`) with staleness tagging, bounded truncation, and zero speculative user-profile hallucination.
+- **Zero-dependency headless browser (`browser`)**: Built-in Chrome/Edge CDP driver with `@e1` accessibility snapshot refs, `click`, `fill`, `screenshot`, and JS evaluation.
+- **Non-blocking swarm delegation + live steering**: Parents spawn child agents asynchronously, keep working in parallel, steer running subagents via `send_message`, and receive `<subagent_completion>` / `<task-notification>` updates automatically.
+- **Idle session recaps (`※ recap:`)**: Automatic or `/recap`-triggered concise session summaries (`Goal`, `Current task`, `Next action`) with configurable idle threshold.
 - **Open-ended hot-reload**: Modify `SOUL.md`, `personality.yaml`, any `src/harness/**/*.py` module, or drop a plugin into `<storage>/hot_plugins/*.py` (`register_tool`, `register_route`, `plugins.hook`, `event_bus`) with zero server restart.
-- **Universal plugin & MCP installer**: Install from any GitHub URL across Claude Code (`.claude-plugin/plugin.json`), Codex (`.codex-plugin/plugin.json`), Antigravity (`plugin.json`), or generic `SKILL.md` / `.mcp.json` layouts.
-- **Decoupled identity & self-learning adaptation**: `SOUL.md` + `personality.yaml` (with swarm role overlays) plus `UserAdaptationEngine`, which adapts tone, verbosity, reasoning style, and domain depth after 2+ turns with zero extra LLM calls.
-- **Mirage image perception pipeline**: Content-addressed SHA-256 `image_id` SQLite cache with automatic routing (`ON` forces Mirage, `AUTO` routes direct to vision models or falls back to Mirage for non-vision models).
-- **L0-L4 hierarchical SQLite memory**: WAL + FTS5 + bounded BFS knowledge graph + temporal validity + forgetting + JSONL export/import.
-- **OpenCode-style TypeScript TUI**: 24-bit theme palettes, multi-tab session bar, centered welcome screen, anchored `/` command popup, collapsible `Thought`/`Tools`/`Context`, `/models` & `/providers`, media explorer, and `Settings` toggles.
+- **Universal plugin & MCP installer**: Install from any GitHub URL or `skills.sh` across standard manifest (`.claude-plugin/plugin.json`), Codex (`.codex-plugin/plugin.json`), Antigravity (`plugin.json`), or generic `SKILL.md` / `.mcp.json` layouts.
+- **Mirage image perception pipeline**: Content-addressed SHA-256 `image_id` SQLite cache with automatic vision routing.
+- **High-craft TypeScript TUI**: Chronological `Thought #N` + `●`/`⎿` tool tree with colored diffs, animated spinner + `✻ Baked for Xs`, `! <cmd>` direct shell escape, `Ctrl+O` verbose toggle, `Shift+Tab` mode cycle, `Esc` / double-`Esc` rewind (`/undo`, `/revert`), interactive question selector, and aligned Markdown tables.
 
 ---
 
@@ -52,12 +53,12 @@ flowchart TB
     end
 
     subgraph Subsystems["Modular Subsystems"]
-        Mem["L0-L4 SQLite Memory (WAL + FTS5 + Graph)"]
-        Swarm["Swarm & SubagentDelegator (Auto-Steering)"]
+        Mem["Grounded MEMORY.md + SQLite Session Store"]
+        Swarm["Swarm & SubagentDelegator (Live Steering)"]
         Mirage["Mirage Image Pipeline (SHA-256 Cache)"]
-        Ext["ExtensionManager (Claude/Codex/AGY Plugins & MCPs)"]
+        Ext["ExtensionManager (Plugins, Skills & MCPs)"]
         Hot["HotReloader (Live Modules, Tools, Routes)"]
-        Soul["SOUL.md + personality.yaml + Adaptation"]
+        Recap["Idle Session Recap + Hooks + FileHistory"]
         Res["ResourceRecorder (CPU, RSS, Peak Py, TTFT)"]
     end
 
@@ -81,7 +82,7 @@ flowchart TB
     RT --> Mirage
     RT --> Ext
     RT --> Hot
-    RT --> Soul
+    RT --> Recap
     EB --> Res
     Loop --> OAI
     Loop --> ANT

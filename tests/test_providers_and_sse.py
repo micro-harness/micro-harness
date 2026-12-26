@@ -19,7 +19,7 @@ from harness.streaming import SSEServer, parse_sse_block
 
 def test_evan_provider_catalog_200_plus() -> None:
     count = provider_count()
-    assert count >= 200, f"Expected 200+ providers from evan catalog, got {count}"
+    assert count >= 200, f"Expected 200+ built-in providers in catalog, got {count}"
     ids = list_providers()
     assert "openai" in ids
     assert "anthropic" in ids

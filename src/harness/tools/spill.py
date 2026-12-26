@@ -1,8 +1,8 @@
 # Copyright (c) 2026 TrixSec
 # Licensed under the MIT License. See LICENSE file for details.
-# File: harness/tools/spill.py - Oversized tool output spill store (adapted from deepseek-harness packages/spill).
+# File: harness/tools/spill.py - Oversized tool output spill store.
 
-"""Oversized tool output spill store (adapted from deepseek-harness packages/spill).
+"""Oversized tool output spill store.
 
 Keeps L0 working memory O(W) bounded by offloading large outputs to disk and
 returning a compact head/tail preview + `spill://` reference pointer.
@@ -24,8 +24,8 @@ class SpillStore:
         self,
         *,
         base_dir: pathlib.Path | None = None,
-        threshold_bytes: int = 16_384,
-        preview_chars: int = 1_024,
+        threshold_bytes: int = 100_000,
+        preview_chars: int = 4_096,
     ) -> None:
         self._threshold = threshold_bytes
         self._preview_chars = preview_chars

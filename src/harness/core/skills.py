@@ -1,8 +1,8 @@
 # Copyright (c) 2026 TrixSec
 # Licensed under the MIT License. See LICENSE file for details.
-# File: harness/core/skills.py - Lazy SKILL.md loader adapted from deepseek-harness/packages/skill.
+# File: harness/core/skills.py - Lazy SKILL.md loader.
 
-"""Lazy SKILL.md loader adapted from deepseek-harness/packages/skill.
+"""Lazy SKILL.md loader.
 
 Discovers only skill metadata (`name`, `description`, `path`) on scan so idle
 skills consume zero prompt tokens. Reads the full body and emits a durable
@@ -172,14 +172,28 @@ class SkillRegistry:
         return payload
 
 
-def format_available_skills(skills: list[SkillMeta], max_desc_len: int = 500) -> str:
-    """Format an `<available_skills>` catalog block (`evan` `tool-skill` pattern)."""
+def format_available_skills(
+    skills: list[SkillMeta],
+    max_desc_len: int = 60,
+    max_total_chars: int = 3000,
+) -> str:
+    """Format a compact `<available_skills>` catalog block bounded by character budget."""
     if not skills:
         return ""
     lines = ["<available_skills>"]
-    for s in sorted(skills, key=lambda x: x.name):
-        desc = re.sub(r"\s+", " ", (s.description or "").strip())[:max_desc_len]
-        lines.append(f"- {s.name}: {desc}" if desc else f"- {s.name}")
+    total = len(lines[0])
+    sorted_skills = sorted(skills, key=lambda x: x.name)
+    for idx, s in enumerate(sorted_skills):
+        desc = re.sub(r"\s+", " ", (s.description or "").strip())
+        if len(desc) > max_desc_len:
+            desc = desc[: max_desc_len - 3].rstrip() + "..."
+        line = f"- {s.name}: {desc}" if desc else f"- {s.name}"
+        if total + len(line) + 1 > max_total_chars and idx > 0:
+            rem = len(sorted_skills) - idx
+            lines.append(f"... (+{rem} more skills; call skill(name) to load)")
+            break
+        lines.append(line)
+        total += len(line) + 1
     lines.append("</available_skills>")
     return "\n".join(lines)
 
@@ -192,7 +206,7 @@ def make_skill_tool(
     agent_id: str,
     session_id: str,
 ) -> Any:
-    """Create the model-facing `skill(name)` ToolSpec (`evan` `tool-skill` pattern)."""
+    """Create the model-facing `skill(name)` ToolSpec."""
     from ..tools.base import ToolSpec
 
     async def skill(name: str) -> str:
@@ -217,8 +231,10 @@ def make_skill_tool(
         name="skill",
         fn=skill,
         description=(
-            "Load the full instructions for a skill. Call it before acting on a task "
-            "that names or clearly matches a skill in `<available_skills>`."
+            "Invoke a skill.\n\n"
+            "A skill is a packaged set of instructions for a particular kind of task. "
+            "Available skills appear in `<available_skills>` with one-line descriptions. "
+            "When the task at hand is one a listed skill covers, call this tool first with the exact name (no leading slash)."
         ),
         parameters={
             "type": "object",

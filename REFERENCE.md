@@ -128,13 +128,13 @@ Plugins receive `runtime` and can add **completely new features live** using:
 Returns installed plugins and MCP servers with their enabled/disabled states.
 ```json
 {
-  "plugins": [{ "name": "...", "format": "claude-code|codex|antigravity|generic", "enabled": true, "skills": [], "mcp_servers": [], "source": "..." }],
+  "plugins": [{ "name": "...", "format": "plugin-manifest|codex|antigravity|generic", "enabled": true, "skills": [], "mcp_servers": [], "source": "..." }],
   "mcps": [{ "name": "...", "transport": "stdio|http|sse", "enabled": true, "plugin": "", "command": "", "url": "" }]
 }
 ```
 
 ### `POST /extensions/plugins/install`
-Installs a plugin from a GitHub URL (auto-detecting Claude Code, Codex, Antigravity, or generic layouts) or local directory. Body: `{ "github_url": "...", "name": "" }`.
+Installs a plugin from a GitHub URL (auto-detecting standard `.claude-plugin`, `.codex-plugin`, Antigravity `plugin.json`, or generic layouts) or local directory. Body: `{ "github_url": "...", "name": "" }`.
 
 ### `POST /extensions/plugins/toggle`
 Enables or disables an installed plugin (and its owned MCPs). Body: `{ "name": "...", "enabled": true|false }`.
@@ -314,7 +314,7 @@ Each SSE frame carries `{ "seq", "type", "run_id", "agent_id", "session_id", "da
 | `spawn_subagent` | `execute` | `task`, `role`, `label` | Non-blocking fork of a child agent; returns `task_id` immediately |
 | `check_subagent` | `read` | `task_id` | Non-blocking status/result check |
 | `wait_for_subagent` | `read` | `task_id`, `timeout_seconds` | Wait for child completion and return output |
-| `install_plugin` | `write` | `github_url`, `name` | Install Claude Code, Codex, Antigravity, or generic plugin from GitHub URL |
+| `install_plugin` | `write` | `github_url`, `name` | Install standard manifest, Codex, Antigravity, or generic plugin from GitHub URL |
 | `toggle_plugin` | `write` | `name`, `enabled` | Enable or disable an installed plugin (and its owned MCPs) |
 | `list_plugins` | `read` | none | List installed plugins, formats, skills, MCPs, and states |
 | `install_mcp` | `write` | `name`, `source`, `command`, `args`, `url` | Install/configure MCP server from GitHub URL, stdio command, or remote URL |

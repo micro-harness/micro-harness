@@ -44,7 +44,7 @@ class LogicalAgentState:
 
 @dataclass(slots=True)
 class TaskNode:
-    """Shared task board entry with CAS revision (adapted from deepseek-harness agent-team)."""
+    """Shared task board entry with CAS revision."""
 
     id: str
     title: str

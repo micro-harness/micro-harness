@@ -21,12 +21,13 @@ from .spill import SpillStore
 class ToolRegistry:
     """Stores ToolSpecs in an O(1) dict with reversible disposer registration."""
 
-    __slots__ = ("_tools", "_schemas_cache", "_read_cache")
+    __slots__ = ("_tools", "_schemas_cache", "_read_cache", "_activated_deferred")
 
     def __init__(self) -> None:
         self._tools: dict[str, ToolSpec] = {}
         self._schemas_cache: list[dict[str, Any]] | None = None
         self._read_cache: dict[tuple[str, int, int], int] = {}
+        self._activated_deferred: set[str] = set()
 
     def register(self, spec: ToolSpec | Callable[..., Any]) -> Callable[[], None]:
         ts = spec if isinstance(spec, ToolSpec) else make_tool(spec)
@@ -47,9 +48,43 @@ class ToolRegistry:
         spec = self._tools.get(name)
         return spec.access if spec is not None else "read"
 
+    def is_concurrency_safe(self, name: str) -> bool:
+        spec = self._tools.get(name)
+        return spec.effective_concurrency_safe() if spec is not None else False
+
+    def activate_deferred(self, names: list[str] | tuple[str, ...]) -> list[str]:
+        """Activate deferred tools by name (`ToolSearchTool` pattern)."""
+        activated: list[str] = []
+        for n in names:
+            if n in self._tools and n not in self._activated_deferred:
+                self._activated_deferred.add(n)
+                activated.append(n)
+        if activated:
+            self._schemas_cache = None
+        return activated
+
+    def search_deferred(self, query: str, *, limit: int = 10) -> list[ToolSpec]:
+        q = (query or "").strip().lower()
+        deferred = [s for s in self._tools.values() if s.defer_loading and s.name not in self._activated_deferred]
+        if not q:
+            return deferred[:limit]
+        terms = [t for t in q.split() if t]
+        scored: list[tuple[int, ToolSpec]] = []
+        for s in deferred:
+            hay = f"{s.name} {s.description}".lower()
+            score = sum(2 if t in s.name.lower() else (1 if t in hay else 0) for t in terms)
+            if score > 0:
+                scored.append((score, s))
+        scored.sort(key=lambda item: (-item[0], item[1].name))
+        return [s for _, s in scored[:limit]]
+
     def schemas(self) -> list[dict[str, Any]]:
         if self._schemas_cache is None:
-            self._schemas_cache = [spec.to_openai_schema() for spec in self._tools.values()]
+            self._schemas_cache = [
+                spec.to_openai_schema()
+                for spec in self._tools.values()
+                if not spec.defer_loading or spec.name in self._activated_deferred
+            ]
         return list(self._schemas_cache)
 
     async def execute(
@@ -130,3 +165,15 @@ class ToolRegistry:
             return await _terminal(call)
 
         return await plugins.run_waterfall("tools/execute", call, _terminal)
+
+
+def partition_tool_calls(calls: list[ToolCall], tools: ToolRegistry | None) -> list[tuple[bool, list[ToolCall]]]:
+    """Batch consecutive concurrency-safe tools while serializing stateful tools."""
+    batches: list[tuple[bool, list[ToolCall]]] = []
+    for tc in calls:
+        safe = tools.is_concurrency_safe(tc.name) if tools is not None else False
+        if safe and batches and batches[-1][0]:
+            batches[-1][1].append(tc)
+        else:
+            batches.append((safe, [tc]))
+    return batches

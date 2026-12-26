@@ -23,12 +23,12 @@ def test_parse_github_url_variants() -> None:
     assert branch2 == "" and subdir2 == ""
 
 
-def test_install_claude_codex_and_antigravity_local_plugins(tmp_path: pathlib.Path) -> None:
-    # Claude Code layout
+def test_install_manifest_codex_and_antigravity_local_plugins(tmp_path: pathlib.Path) -> None:
+    # Standard .claude-plugin layout
     cc = tmp_path / "cc_plug"
     (cc / ".claude-plugin").mkdir(parents=True)
     (cc / ".claude-plugin" / "plugin.json").write_text(
-        json.dumps({"name": "cc-helper", "version": "1.0.0", "description": "Claude Code plugin"}),
+        json.dumps({"name": "cc-helper", "version": "1.0.0", "description": "Standard manifest plugin"}),
         encoding="utf-8",
     )
     (cc / "skills" / "audit").mkdir(parents=True)
@@ -52,7 +52,7 @@ def test_install_claude_codex_and_antigravity_local_plugins(tmp_path: pathlib.Pa
     mgr = ExtensionManager(store)
 
     r1 = mgr.install_plugin(str(cc))
-    assert r1.format == "claude-code"
+    assert r1.format == "plugin-manifest"
     assert r1.skills == ["audit"]
     assert r1.mcp_servers == ["cc-mcp"]
     assert mgr.mcps["cc-mcp"].enabled is True
@@ -80,3 +80,44 @@ def test_install_claude_codex_and_antigravity_local_plugins(tmp_path: pathlib.Pa
     assert mgr2.plugins["ag-helper"].format == "antigravity"
     assert mgr2.mcps["docs-mcp"].enabled is False
     assert len(mgr2.tools()) == 2
+
+
+def test_plugin_manage_search_and_hot_install_callback(tmp_path: pathlib.Path, monkeypatch) -> None:
+    import io
+    import json
+    import urllib.request
+
+    fake_payload = {
+        "skills": [
+            {
+                "id": "vercel-labs/agent-skills/vercel-react-best-practices",
+                "source": "vercel-labs/agent-skills",
+                "skillId": "vercel-react-best-practices",
+                "name": "vercel-react-best-practices",
+                "installs": 1000,
+            }
+        ]
+    }
+
+    class _FakeResp(io.BytesIO):
+        def __enter__(self):
+            return self
+        def __exit__(self, *args):
+            return False
+
+    monkeypatch.setattr(urllib.request, "urlopen", lambda *a, **kw: _FakeResp(json.dumps(fake_payload).encode("utf-8")))
+
+    plug_dir = tmp_path / "demo-skill-pack"
+    (plug_dir / "skills" / "sql-audit").mkdir(parents=True)
+    (plug_dir / "skills" / "sql-audit" / "SKILL.md").write_text("---\nname: sql-audit\ndescription: Audit SQL\n---\n# SQL Audit\n", encoding="utf-8")
+
+    mgr = ExtensionManager(tmp_path / "store")
+    seen_installs: list[str] = []
+    tools = {t.name: t for t in mgr.tools(on_install=lambda rec: seen_installs.append(rec.name))}
+
+    found = json.loads(tools["plugin_manage"].fn(action="search", query="react"))
+    assert found[0]["source"] == "vercel-labs/agent-skills"
+
+    installed = json.loads(tools["plugin_manage"].fn(action="install", github_url=str(plug_dir)))
+    assert "sql-audit" in installed["skills"]
+    assert seen_installs == ["demo-skill-pack"]

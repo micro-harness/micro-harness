@@ -83,6 +83,7 @@ Commands:
   /model <provider:model>             Switch model (e.g. nvidia:qwen/qwen4-35b-a3b)
   /providers [query]                  Search 225+ built-in providers
   /permission <mode>                  read-only | workspace-write | full-access
+  /permissions [mode|allow|deny|remove] Inspect or update permission mode and rules
   /mirage <on|off>                    Toggle Mirage image pipeline
   /image <path> [prompt]              Analyze a local image via Mirage/direct
   /sessions                           List persisted sessions
@@ -250,6 +251,12 @@ class HarnessTUI:
                 except ValueError as exc:
                     print(s.red(str(exc)))
             return True
+        if cmd == "/permissions":
+            from .core.commands import execute_slash_command
+
+            result = await execute_slash_command(line, runtime=self.rt, session_id=self.session_id, agent=self.agent)
+            print(result.get("output") or result.get("error", "Permission command completed."))
+            return True
         if cmd == "/mirage":
             if arg.lower() in ("on", "true", "1", "enable"):
                 self.rt.set_mirage_enabled(True)
@@ -362,7 +369,12 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--workspace", default=None, help="Workspace root directory")
     parser.add_argument("--session", default=None, help="Session ID to resume or create")
     parser.add_argument("--permission", default="workspace-write", help="read-only | workspace-write | full-access")
-    parser.add_argument("--coding-tools", action="store_true", help="Enable built-in fs/shell coding tools")
+    parser.add_argument(
+        "--coding-tools",
+        action=argparse.BooleanOptionalAction,
+        default=True,
+        help="Enable built-in fs/shell coding tools (enabled by default; use --no-coding-tools to disable)",
+    )
     parser.add_argument("--mirage", action="store_true", help="Always route images through Mirage")
     parser.add_argument("--no-color", action="store_true", help="Disable ANSI colors")
     args = parser.parse_args(argv)

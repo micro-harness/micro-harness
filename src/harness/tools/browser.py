@@ -573,5 +573,6 @@ def make_browser_tools(
             },
             timeout_seconds=45.0,
             access="exec",
+            defer_loading=True,
         ),
     )

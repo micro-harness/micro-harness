@@ -51,7 +51,7 @@ def test_load_soul_from_repo_and_role_overlays() -> None:
     assert "blunt and precise" in code_block
 
     combined = compose_system_prompt(DEFAULT_SYSTEM_PROMPT, profile, role="research")
-    assert "Tool Usage Policy" in combined
+    assert "# Harness" in combined
     assert "curious and analytical" in combined
 
 

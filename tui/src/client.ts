@@ -136,6 +136,10 @@ export class HarnessClient {
     return data;
   }
 
+  requestRecap(sessionId: string): Promise<{ ok: boolean; recap: string | null }> {
+    return this.postJson(`/sessions/${encodeURIComponent(sessionId)}/recap`, {});
+  }
+
   health(): Promise<{
     ok: boolean;
     last_seq: number;
@@ -281,6 +285,25 @@ export class HarnessClient {
 
   cancelRun(runId: string): Promise<{ run_id: string; cancelled: boolean }> {
     return this.postJson(`/runs/${encodeURIComponent(runId)}/cancel`);
+  }
+
+  answerQuestion(
+    questionId: string,
+    payload: { selected?: string[]; custom?: string; skipped?: boolean },
+  ): Promise<{ ok: boolean; question_id: string }> {
+    return this.postJson('/questions/answer', { question_id: questionId, ...payload });
+  }
+
+  runSlashCommand(command: string, sessionId: string): Promise<{
+    ok: boolean;
+    command?: string;
+    output?: string;
+    title?: string;
+    new_session_id?: string;
+    run_prompt?: string;
+    error?: string;
+  }> {
+    return this.postJson('/commands/run', { command, session_id: sessionId });
   }
 
   async *streamRun(

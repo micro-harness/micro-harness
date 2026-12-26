@@ -2,9 +2,7 @@
 # Licensed under the MIT License. See LICENSE file for details.
 # File: harness/streaming/server.py - Zero-dependency asyncio HTTP SSE server for Web UI and TUI backends.
 
-"""Zero-dependency asyncio HTTP SSE server for Web UI and TUI backends.
-
-Inspired by deepseek-harness (`packages/api/gateway/src/stream-server.ts`) and
+"""Zero-dependency asyncio HTTP SSE server for Web UI and TUI backends..ts`) and
 opencode (`packages/server/src/event-feed.ts`). Supports:
 - `GET  /health` -> readiness JSON
 - `GET  /events` -> live SSE event feed with `Last-Event-ID` replay
@@ -262,7 +260,9 @@ class SSEServer:
                 model_spec = str(self.default_agent.model) if self.default_agent is not None else ""
                 provider_id, model_id = (model_spec.split(":", 1) if ":" in model_spec else ("", model_spec))
                 from ..providers.catalog import resolve_context_window
+                from ..providers.transports import supported_efforts_for_model
 
+                efforts = list(supported_efforts_for_model(model_spec))
                 await self._send_json(
                     writer,
                     "200 OK",
@@ -271,6 +271,8 @@ class SSEServer:
                         "provider": provider_id,
                         "model_id": model_id,
                         "context_window": resolve_context_window(provider_id, model_id),
+                        "supported_efforts": efforts,
+                        "default_effort": "high" if "max" in efforts else "medium",
                         "mirage_enabled": self.runtime.mirage.enabled,
                         "time_context": self.runtime._time_context is not None,
                         "genui_enabled": bool(self.runtime._enable_genui),
@@ -308,6 +310,9 @@ class SSEServer:
                 provider_id, model_id = (model_spec.split(":", 1) if ":" in model_spec else ("", model_spec))
                 from ..providers.catalog import resolve_context_window
 
+                from ..providers.transports import supported_efforts_for_model
+
+                efforts = list(supported_efforts_for_model(model_spec))
                 await self._send_json(
                     writer,
                     "200 OK",
@@ -317,6 +322,8 @@ class SSEServer:
                         "provider": provider_id,
                         "model_id": model_id,
                         "context_window": resolve_context_window(provider_id, model_id),
+                        "supported_efforts": efforts,
+                        "default_effort": "high" if "max" in efforts else "medium",
                         "mirage_enabled": self.runtime.mirage.enabled,
                         "time_context": self.runtime._time_context is not None,
                         "genui_enabled": bool(self.runtime._enable_genui),
@@ -327,9 +334,9 @@ class SSEServer:
             if method == "POST" and path.startswith("/sessions/") and path.endswith("/thinking"):
                 sid = path[len("/sessions/") : -len("/thinking")]
                 payload = json.loads(body.decode("utf-8")) if body else {}
-                depth = str(payload.get("depth", "medium")).lower()
-                if depth not in ("off", "low", "medium", "high"):
-                    await self._send_json(writer, "400 Bad Request", {"error": "depth must be off|low|medium|high"})
+                depth = str(payload.get("depth", "high")).lower()
+                if depth not in ("off", "low", "medium", "high", "xhigh", "max"):
+                    await self._send_json(writer, "400 Bad Request", {"error": "depth must be off|low|medium|high|xhigh|max"})
                     return
                 if not hasattr(self.runtime, "_thinking_depths"):
                     self.runtime._thinking_depths = {}
@@ -524,12 +531,35 @@ class SSEServer:
                     await self._send_json(writer, "400 Bad Request", {"error": str(exc)})
                 return
 
-            if method == "GET" and path == "/reload/status":
-                await self._send_json(writer, "200 OK", self.runtime.hot_reloader.status())
+            if method == "POST" and path.startswith("/sessions/") and path.endswith("/recap"):
+                sid = path[len("/sessions/") : -len("/recap")].strip("/")
+                if not sid:
+                    await self._send_json(writer, "400 Bad Request", {"error": "session_id is required"})
+                    return
+                msgs = self.runtime.memory.recent_session_messages(session_id=sid, limit=30) if self.runtime.memory is not None else []
+                from ..core.recap import generate_away_summary
+
+                model_spec = self.runtime.get_active_model_override(sid) or (
+                    self.default_agent.model if self.default_agent is not None else "mock:default"
+                )
+                provider = self.runtime._resolve_provider(model_spec)
+                text = await generate_away_summary(provider, msgs)
+                if text:
+                    await self.runtime.event_bus.emit(
+                        StreamEvent(
+                            type="system.recap",
+                            run_id=f"recap_{sid}",
+                            agent_id="system",
+                            session_id=sid,
+                            data={"recap": text},
+                            durable=True,
+                        )
+                    )
+                await self._send_json(writer, "200 OK", {"ok": True, "recap": text})
                 return
 
-            if method == "GET" and path == "/adaptation":
-                await self._send_json(writer, "200 OK", self.runtime.adaptation.profile.to_dict())
+            if method == "GET" and path == "/reload/status":
+                await self._send_json(writer, "200 OK", self.runtime.hot_reloader.status())
                 return
 
             if method == "POST" and path == "/reload":
@@ -806,6 +836,23 @@ class SSEServer:
                     await self._send_json(writer, "400 Bad Request", {"error": str(exc)})
                     return
                 await self._send_json(writer, "200 OK", {"session_id": sid, "permission": pol.to_dict()})
+                return
+
+            if method == "GET" and path == "/commands":
+                from ..core.commands import COMMAND_CATALOG
+
+                await self._send_json(writer, "200 OK", {"commands": list(COMMAND_CATALOG)})
+                return
+
+            if method == "POST" and path == "/commands/run":
+                from ..core.commands import execute_slash_command
+
+                payload = json.loads(body.decode("utf-8")) if body else {}
+                cmd_str = str(payload.get("command") or "").strip()
+                sid = str(payload.get("session_id") or "default")
+                res = await execute_slash_command(cmd_str, runtime=self.runtime, session_id=sid, agent=self.default_agent)
+                status = "200 OK" if res.get("ok") else "400 Bad Request"
+                await self._send_json(writer, status, res)
                 return
 
             if method == "POST" and path == "/questions/answer":

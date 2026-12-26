@@ -1,10 +1,10 @@
 # Copyright (c) 2026 TrixSec
 # Licensed under the MIT License. See LICENSE file for details.
-# File: harness/core/session_title.py - Automatic session title generation adapted from deepseek-harness `session-title`.
+# File: harness/core/session_title.py - Automatic session title generation.
 
-"""Automatic session title generation adapted from deepseek-harness `session-title`.
+"""Automatic session title generation.
 
-Matches dsh-base defaults:
+Default settings:
 - Fallback title from first prompt: <= 5 words / 40 bytes.
 - Max title bytes: 80.
 - Optional async LLM title upgrade emitting durable `session.title` event.

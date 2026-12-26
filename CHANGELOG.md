@@ -1,0 +1,72 @@
+# Changelog
+
+All notable changes to **Micro Harness** (`microharness`) by **TrixSec** are documented in this file.
+
+## [0.3.0] - 2026-12-26
+
+*67 tracked files changed (+4,569 / -978 lines) plus 13 new runtime/test modules since `v0.2.0-dev`.*
+
+### Added
+- **Grounded, non-hallucinating `MEMORY.md` (`src/harness/tools/memory_tools.py`)**: Dual-scope (`global` + `workspace`) typed Markdown memory (`user`, `feedback`, `project`, `reference`) with staleness tagging, bounded truncation, and explicit `memory_read` / `memory_write` / `memory_search` tools.
+- **Zero-dependency headless CDP browser (`src/harness/tools/browser.py`)**: Built-in Chrome/Edge DevTools Protocol driver supporting `navigate`, `@e1` accessibility snapshots, `click`, `fill`, `screenshot`, and JS evaluation.
+- **Blocking `ask_user` interaction (`src/harness/tools/interaction.py`)**: Structured multiple-choice, custom-text, and skip question flow over SSE (`POST /questions/<id>/answer`).
+- **Deferred tool discovery (`src/harness/tools/tool_search.py`, `deferred_tools.py`, `extra_tools.py`, `lsp.py`)**: 18+ extended tools (`web_fetch`, `web_search`, `browser`, `lsp_*`, `task_*`, `team_*`, `send_message`, `monitor`, `config_manage`, `exit_worktree`, `enter_worktree`, `apply_patch`, `notebook_edit`, `schedule_wakeup`, `list_mcp_resources`, `read_mcp_resource`, `brief_user`) kept deferred until loaded via `tool_search`.
+- **Idle session recaps (`src/harness/core/recap.py`)**: Automatic or `/recap`-triggered concise session summaries (`Goal`, `Current task`, `Next action`) via `POST /sessions/<id>/recap`.
+- **Core runtime subsystems**:
+  - `src/harness/core/hooks.py` — Lifecycle hook registry (`PreToolUse`, `PostToolUse`, `Stop`, etc.).
+  - `src/harness/core/settings.py` — Layered `.mh/settings.json` / user settings manager and `additionalDirectories` support.
+  - `src/harness/core/file_history.py` — Per-turn file snapshot history for safe rewind.
+  - `src/harness/core/commands.py` — Server-side slash command dispatcher (`/recap`, `/config`, `/branch`, `/compact`, etc.).
+  - `src/harness/providers/cost.py` — Per-model token and USD cost accounting.
+- **Per-model reasoning effort tiers**: Model-aware effort levels (`off`, `low`, `medium`, `high`, `xhigh`, `max`) in `transports.py` and the TUI.
+- **Protocol & execution upgrades**:
+  - Preserved `reasoning_content` across multi-step tool-use turns (`react.py` + `transports.py`).
+  - Added 3-breakpoint ephemeral `cache_control` in `AnthropicMessagesTransport`.
+  - Added post-compaction `[Compact File References]` recovery in `compaction.py`.
+  - Added background shell `<task-notification>` completion callbacks (`shell.py` + `runtime.py`).
+  - Added declined-call hard-stop handling and live subagent steering via `send_message`.
+  - Added `skills.sh` search/install via `plugin_manage` and `/plugin install <github-url>` reporting exact skill and MCP/tool counts.
+- **Upgraded zero-dependency TypeScript TUI (`tui/src/app.ts`, `client.ts`, `markdown.ts`, `renderer.ts`)**:
+  - Chronological `Thought #N` + `●`/`⎿` tool tree with colored diffs.
+  - Animated spinner + `✻ Baked for Xs · done H:MM AM` timing footer.
+  - `! <cmd>` direct shell escape, `Ctrl+O` verbose toggle, `Shift+Tab` permission mode cycle, `Esc` interrupt / double-`Esc` rewind (`/undo`, `/revert`).
+  - Interactive arrow-key question selector, `/recap`, `/config`, queued prompt chips, and aligned Markdown tables.
+- **Test coverage**: Added `tests/test_grounded_memory_v030.py`, `tests/test_v030_runtime.py`, and `tests/test_fast_tools.py` (**102 Python tests** + **5 TUI tests** passing).
+
+### Changed
+- Default model updated to `nvidia:nvidia/nemotron-3.5-super-vl-120b-a12b`.
+- Raised long-horizon runtime limits: `Budget(max_steps=500)`, `read_file` default `end_line=2000`, `spill_threshold_bytes=100_000`, `_head_tail(250, 250, max_chars=30_000)`, `run_shell` default timeout `120s` (max `605s`), HTTP stream timeout `600s`, Anthropic default `max_tokens=32000`, compaction summarizer `60,000` chars, and `recent_session_messages(limit=400)`.
+- Normalized MSYS `/c/...` paths on Windows in `fs.py` and made `path` optional on `glob_files` / `grep_text`.
+- Fixed `Runtime._resolve_provider` for live per-session model overrides.
+- Standardized system prompt, codebase, and documentation branding to **Micro Harness** by **TrixSec**.
+
+### Removed
+- Removed `UserAdaptationEngine` (`src/harness/core/adaptation.py`, `tests/test_adaptation.py`, `user_profile.json`) to eliminate speculative user-preference hallucination.
+- Removed the 4k `ContextCompactor` cap in `server.py` that prematurely truncated long-horizon runs.
+
+## [0.2.0] - 2026-12-23
+
+### Added
+- **Batched & fast coding tools**: Added `read_files`, `multi_edit`, `code_outline`, and `run_python_batch` (`code_mode`) to cut round-trip tool latency on large codebases.
+- **Context & compaction upgrades**: Added `repo_pulse` workspace overview and `microCompact` lightweight tool-result compaction.
+- **CLI & budget controls**: Added `--max-steps`, `--max-tokens`, `--max-wall-seconds`, `--verbose`, `--trajectory` JSONL logging, and pre-completion wrap-up verification nudges.
+- **TUI turn rewind**: Added `/undo` and `/revert` turn rewind commands and hid unknown `0k` context counters.
+- **Benchmarking adapters**: Added Harbor / Terminal-Bench and SWE-bench adapters plus `BENCHMARK_REPORT_v0.1.0.md`.
+
+### Fixed
+- Guarded SSE reader thread in `transports.py` against closed event loops (`d8ab056`).
+- Fixed `Runtime._resolve_provider` for live per-session model overrides (`172d5ef`).
+
+## [0.1.0] - 2026-12-21
+
+### Added
+- **Zero-dependency Python agent runtime (`microharness`)**: Pure stdlib (`dependencies = []`, Python `3.11+`) kernel, CLI, and `asyncio` SSE/REST server.
+- **225 built-in providers / 1,708 models**: Lazy `O(1)` catalog loader with OpenAI-compatible, native Anthropic, and native Google transports, live `{base_url}/models` discovery (5-minute cache), and strict dynamic context-window resolution.
+- **SQLite session & memory store**: WAL + FTS5 full-text search, bounded BFS knowledge graph, temporal validity, JSONL export/import, and `revert_to_user_turn()` for message rewind and retry.
+- **ReAct loop with mid-turn dynamism**: Per-step live model switching (`model.selection`), live tool registry refresh, mid-turn skill injection (`POST /sessions/{id}/inject-skill`), and `continue_run: true` resumption.
+- **Non-blocking swarm delegation**: Fork/join subagents (`spawn_subagent`, `check_subagent`, `wait_for_subagent`) with automatic `<subagent_completion>` steering on `agent/pre-step`.
+- **Open-ended hot-reload**: Live reload for `SOUL.md`, `personality.yaml`, `src/harness/**/*.py`, and `<storage>/hot_plugins/*.py` (`register_tool`, `register_route`, hooks, event bus).
+- **Universal extensions & automations**: GitHub plugin/MCP installer (`plugin-manifest`, `codex`, `antigravity`, generic), optional `AutomationManager` (`enable_automations=False`), and optional `FlowGraph` generative UI (`enable_genui=False`).
+- **Mirage image perception pipeline**: Content-addressed SHA-256 `image_id` SQLite cache with `AUTO` / `ON` vision routing.
+- **Persistent server settings & security**: `<storage>/ui_settings.json`, live workspace switching (`GET/POST /workspace`, `GET /workspace/browse`), automatic session titles, 16 MB request body cap, optional `MICRO_HARNESS_API_TOKEN` bearer auth, and `is_relative_to()` path-traversal guards.
+- **Zero-dependency TypeScript TUI (`tui/`)**: Node.js `22+` (`--experimental-strip-types`) interactive terminal UI with 24-bit theme palettes, multi-tab sessions, welcome screen, `/` command popup, collapsible `Thought`/`Tools`/`Context` blocks, `/models` & `/providers`, media explorer, and Settings toggles.

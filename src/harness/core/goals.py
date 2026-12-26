@@ -1,8 +1,8 @@
 # Copyright (c) 2026 TrixSec
 # Licensed under the MIT License. See LICENSE file for details.
-# File: harness/core/goals.py - Same-session goal tracker adapted from deepseek-harness/packages/goal.
+# File: harness/core/goals.py - Same-session goal tracker.
 
-"""Same-session goal tracker adapted from deepseek-harness/packages/goal."""
+"""Same-session goal tracker."""
 
 from __future__ import annotations
 

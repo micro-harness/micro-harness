@@ -1,6 +1,6 @@
 /** Full-screen OpenCode-style TypeScript TUI for `micro-harness` (zero deps). */
 
-import { execFile } from 'node:child_process';
+import { exec, execFile } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -27,12 +27,43 @@ const MODE_DESCS: Record<string, string> = {
   'workspace-write': 'Read anywhere; write only inside workspace root',
   'full-access': 'Unrestricted file and command access',
 };
-const THINK_DEPTHS = ['off', 'low', 'medium', 'high'] as const;
+const SPINNER_FRAMES = ['·', '✢', '✳', '✶', '✻', '✽'] as const;
+const EFFORT_ICONS: Record<string, string> = {
+  off: '◌',
+  low: '○',
+  medium: '◐',
+  high: '●',
+  xhigh: '◉',
+  max: '◈',
+};
+
+function formatDoneStamp(elapsedMs: number): string {
+  const sec = Math.max(1, Math.round(elapsedMs / 1000));
+  const dur = sec >= 60 ? `${Math.floor(sec / 60)}m ${sec % 60}s` : `${sec}s`;
+  const now = new Date();
+  let h = now.getHours();
+  const m = String(now.getMinutes()).padStart(2, '0');
+  const ampm = h >= 12 ? 'PM' : 'AM';
+  h = h % 12 || 12;
+  return `✻ Baked for ${dur} · done ${h}:${m} ${ampm}`;
+}
+
+const THINK_DEPTHS = ['off', 'low', 'medium', 'high', 'xhigh', 'max'] as const;
+const THINK_LABELS: Record<string, string> = {
+  off: '◌ Off',
+  low: '○ Low effort',
+  medium: '◐ Medium effort',
+  high: '● High effort (default)',
+  xhigh: '◉ xHigh effort',
+  max: '◈ Max effort',
+};
 const THINK_DESCS: Record<string, string> = {
-  off: 'Fastest direct response without reasoning',
+  off: 'Disable thinking for fastest direct response',
   low: 'Brief reasoning for simple tasks',
-  medium: 'Balanced reasoning depth (default)',
-  high: 'Deep reasoning for complex problems',
+  medium: 'Moderate reasoning depth',
+  high: 'Balanced deep reasoning for coding and complex tasks',
+  xhigh: 'Extended deep reasoning for hard architecture or debugging',
+  max: 'May use excessive tokens resulting in long response times or overthinking. Use sparingly for the hardest tasks.',
 };
 const MODE_LABELS: Record<string, string> = {
   'read-only': 'Read Only',
@@ -64,6 +95,8 @@ function describeToolAction(name: string, args: Record<string, unknown>): string
 
 const SLASH_COMMANDS = [
   { cmd: '/settings', desc: 'Open Settings panel (Mirage, Time Context, Providers)' },
+  { cmd: '/config', desc: 'Open Configuration & Effort panel' },
+  { cmd: '/recap', desc: 'Generate idle recap now (or /recap on|off)' },
   { cmd: '/image', desc: 'Send an image now: /image <path> [prompt]' },
   { cmd: '/attach', desc: 'Attach an image to the next prompt: /attach <path>' },
   { cmd: '/unattach', desc: 'Clear attached images' },
@@ -74,6 +107,24 @@ const SLASH_COMMANDS = [
   { cmd: '/providers', desc: 'Configure unconfigured providers & API keys' },
   { cmd: '/plugin', desc: 'Install or manage plugins: /plugin install <github_url>' },
   { cmd: '/search', desc: 'Cross-session FTS5 search' },
+  { cmd: '/compact', desc: 'Compact conversation history' },
+  { cmd: '/context', desc: 'Show context token breakdown' },
+  { cmd: '/btw', desc: 'Ask an ephemeral side-question' },
+  { cmd: '/diff', desc: 'Show git status and diff' },
+  { cmd: '/cost', desc: 'Show session token usage' },
+  { cmd: '/doctor', desc: 'Run environment diagnostics' },
+  { cmd: '/add-dir', desc: 'Grant access to an additional directory' },
+  { cmd: '/export', desc: 'Export session transcript as Markdown' },
+  { cmd: '/rename', desc: 'Rename current session' },
+  { cmd: '/branch', desc: 'Fork session into a new branch' },
+  { cmd: '/memory', desc: 'Inspect MEMORY.md and project instructions' },
+  { cmd: '/skills', desc: 'List loaded skills' },
+  { cmd: '/agents', desc: 'List built-in subagent presets' },
+  { cmd: '/output-style', desc: 'Set output style' },
+  { cmd: '/init', desc: 'Generate AGENTS.md for repo' },
+  { cmd: '/review', desc: 'Code review uncommitted changes' },
+  { cmd: '/security-review', desc: 'Security review uncommitted changes' },
+  { cmd: '/commit', desc: 'Stage and commit changes' },
   { cmd: '/undo', desc: 'Revert last user turn and restore prompt to composer' },
   { cmd: '/revert', desc: 'Pick a user turn to revert to (or /revert <n>)' },
   { cmd: '/new', desc: 'Start a fresh session' },
@@ -210,7 +261,8 @@ export class OpenCodeTUI {
   private thinkingDisplay: 'show' | 'hide' = 'hide';
   private sidebarMode: 'off' | 'auto' | 'on' = 'off';
   private showTurnSummary = true;
-  private thinkingDepth: (typeof THINK_DEPTHS)[number] = 'medium';
+  private thinkingDepth: (typeof THINK_DEPTHS)[number] = 'high';
+  private supportedEfforts: (typeof THINK_DEPTHS)[number][] = [...THINK_DEPTHS];
   private permissionMode = 'workspace-write';
   private totalTokens = 0;
   private cachedTokens = 0;
@@ -228,6 +280,7 @@ export class OpenCodeTUI {
   private streamStartedAt = 0;
   private lastLatencyMs = 0;
   private agentState = 'Idle';
+  private pendingQuestion: { questionId: string; question: string; options: string[] } | null = null;
 
   // Composer state
   private inputText = '';
@@ -326,6 +379,7 @@ export class OpenCodeTUI {
     out.write('\x1b[?1049h\x1b[?1000h\x1b[?1002h\x1b[?1003h\x1b[?1006h\x1b[?25l');
 
     const onData = (chunk: string) => {
+      this.resetIdleRecapTimer();
       for (const ev of parseInputChunk(chunk)) {
         this.handleInput(ev);
       }
@@ -333,6 +387,7 @@ export class OpenCodeTUI {
     const onResize = () => this.scheduleRender();
     inp.on('data', onData);
     out.on('resize', onResize);
+    this.resetIdleRecapTimer();
 
     this.render();
 
@@ -340,6 +395,10 @@ export class OpenCodeTUI {
       this.exitResolve = resolve;
     });
 
+    if (this.idleRecapTimer) {
+      clearTimeout(this.idleRecapTimer);
+      this.idleRecapTimer = null;
+    }
     inp.off('data', onData);
     out.off('resize', onResize);
     out.write('\x1b[?1006l\x1b[?1003l\x1b[?1002l\x1b[?1000l\x1b[?25h\x1b[?1049l');
@@ -347,9 +406,59 @@ export class OpenCodeTUI {
     inp.pause();
   }
 
+  private recapEnabled = true;
+  private recapSentForTurn = false;
+  private idleRecapTimer: ReturnType<typeof setTimeout> | null = null;
+  private verboseMode = false;
+  private spinnerIdx = 0;
+  private spinnerTimer: ReturnType<typeof setInterval> | null = null;
+  private lastEscAt = 0;
+  private questionIdx = 0;
+  private queuedPrompts: string[] = [];
+
+  private startSpinner(): void {
+    if (this.spinnerTimer) return;
+    this.spinnerTimer = setInterval(() => {
+      this.spinnerIdx = (this.spinnerIdx + 1) % SPINNER_FRAMES.length;
+      if (this.streaming && this.running) this.scheduleRender();
+    }, 120);
+  }
+
+  private stopSpinner(): void {
+    if (this.spinnerTimer) {
+      clearInterval(this.spinnerTimer);
+      this.spinnerTimer = null;
+    }
+  }
+
+  private resetIdleRecapTimer(): void {
+    if (this.idleRecapTimer) clearTimeout(this.idleRecapTimer);
+    if (!this.recapEnabled || !this.running) return;
+    this.idleRecapTimer = setTimeout(() => {
+      this.idleRecapTimer = null;
+      if (!this.running || this.streaming || !this.recapEnabled || this.recapSentForTurn) return;
+      if (this.entries.length === 0) return;
+      this.recapSentForTurn = true;
+      void this.client.requestRecap(this.sessionId).then((res) => {
+        if (res?.recap && this.running) {
+          this.entries.push({
+            kind: 'system',
+            text: `※ recap: ${res.recap} (turn off recaps in /config)`,
+          });
+          this.scheduleRender();
+        }
+      }).catch(() => {});
+    }, 5 * 60_000);
+  }
+
   private quit(): void {
     if (!this.running) return;
     this.running = false;
+    this.stopSpinner();
+    if (this.idleRecapTimer) {
+      clearTimeout(this.idleRecapTimer);
+      this.idleRecapTimer = null;
+    }
     this.activeAbort?.abort();
     this.exitResolve?.();
   }
@@ -365,7 +474,8 @@ export class OpenCodeTUI {
 
   private openThinkingModal(): void {
     this.modal = 'thinking';
-    this.modalIdx = Math.max(0, THINK_DEPTHS.indexOf(this.thinkingDepth));
+    const list = this.supportedEfforts.length ? this.supportedEfforts : [...THINK_DEPTHS];
+    this.modalIdx = Math.max(0, list.indexOf(this.thinkingDepth));
     this.modalScroll = 0;
     this.scheduleRender();
   }
@@ -877,6 +987,47 @@ export class OpenCodeTUI {
       this.promptHistory.push(text);
     }
 
+    // Direct shell escape: `! <command>`
+    if (text.startsWith('!') && text.length > 1) {
+      const cmd = text.slice(1).trim();
+      this.entries.push({ kind: 'user', text: `! ${cmd}` });
+      this.scheduleRender();
+      exec(cmd, { cwd: process.cwd(), timeout: 15_000, maxBuffer: 512 * 1024 }, (err, stdout, stderr) => {
+        const raw = [stdout, stderr, err && !stderr ? err.message : ''].filter(Boolean).join('\n').trim() || '(no output)';
+        const lines = raw.split(/\r?\n/);
+        const maxLines = this.verboseMode ? 80 : 12;
+        const preview = lines.slice(0, maxLines).map((l, idx) => (idx === 0 ? `  ⎿  ${l}` : `     ${l}`));
+        if (lines.length > maxLines) preview.push(`     … +${lines.length - maxLines} lines (ctrl+o to expand)`);
+        this.entries.push({ kind: 'system', text: preview.join('\n') });
+        this.scheduleRender();
+      });
+      return;
+    }
+
+    if (this.pendingQuestion) {
+      const pq = this.pendingQuestion;
+      this.pendingQuestion = null;
+      const isSkip = text.toLowerCase() === '/skip' || text.toLowerCase() === 'skip';
+      const numIdx = /^\d+$/.test(text) ? Number.parseInt(text, 10) - 1 : -1;
+      const chosen = numIdx >= 0 && numIdx < pq.options.length ? pq.options[numIdx] : '';
+      const payload = isSkip
+        ? { skipped: true }
+        : chosen
+          ? { selected: [chosen], skipped: false }
+          : { custom: text, skipped: false };
+      this.entries.push({ kind: 'user', text: isSkip ? '[Skipped question]' : (chosen || text) });
+      this.statusText = 'Sending answer...';
+      this.scheduleRender();
+      try {
+        await this.client.answerQuestion(pq.questionId, payload);
+        this.statusText = 'Answer submitted';
+      } catch (err) {
+        this.entries.push({ kind: 'error', text: `Answer failed: ${String(err)}` });
+      }
+      this.scheduleRender();
+      return;
+    }
+
     if (text.startsWith('/')) {
       await this.handleSlash(text);
       return;
@@ -962,10 +1113,39 @@ export class OpenCodeTUI {
         await this.openSessionsModal();
         return;
       case '/settings':
+      case '/config':
         this.modal = 'settings';
         this.modalIdx = 0;
         this.modalScroll = 0;
         break;
+      case '/recap': {
+        const sub = arg.toLowerCase();
+        if (sub === 'off') {
+          this.recapEnabled = false;
+          this.statusText = 'Idle recaps: OFF';
+          this.entries.push({ kind: 'system', text: 'Idle recaps turned off.' });
+        } else if (sub === 'on') {
+          this.recapEnabled = true;
+          this.resetIdleRecapTimer();
+          this.statusText = 'Idle recaps: ON';
+          this.entries.push({ kind: 'system', text: 'Idle recaps turned on.' });
+        } else {
+          this.statusText = 'Generating recap...';
+          this.scheduleRender();
+          try {
+            const res = await this.client.requestRecap(this.sessionId);
+            if (res?.recap) {
+              this.entries.push({ kind: 'system', text: `※ recap: ${res.recap} (turn off recaps in /config)` });
+            } else {
+              this.entries.push({ kind: 'system', text: '(nothing to recap yet)' });
+            }
+          } catch (err) {
+            this.entries.push({ kind: 'error', text: String(err) });
+          }
+          this.statusText = 'Ready';
+        }
+        break;
+      }
       case '/unattach':
         this.attachedImages = [];
         this.statusText = 'Cleared image attachments';
@@ -1118,7 +1298,20 @@ export class OpenCodeTUI {
         }
         break;
       default:
-        this.entries.push({ kind: 'error', text: `Unknown command: ${cmd} (try /help or Ctrl+P)` });
+        try {
+          const res = await this.client.runSlashCommand(trimmed, this.sessionId);
+          if (res.new_session_id) {
+            this.sessionId = res.new_session_id;
+          }
+          if (res.run_prompt) {
+            this.inputText = res.run_prompt;
+            void this.submitPrompt();
+          } else if (res.output) {
+            this.entries.push({ kind: 'system', text: res.output });
+          }
+        } catch (err) {
+          this.entries.push({ kind: 'error', text: String(err) });
+        }
     }
     this.scheduleRender();
   }
@@ -1152,6 +1345,9 @@ export class OpenCodeTUI {
     switch (ev.type) {
       case 'run.start':
         this.activeRunId = ev.run_id;
+        this.recapSentForTurn = false;
+        this.resetIdleRecapTimer();
+        this.startSpinner();
         return;
       case 'session.title':
         if (typeof d.title === 'string' && d.title) this.sessionTitle = d.title;
@@ -1204,7 +1400,8 @@ export class OpenCodeTUI {
       case 'tool.call': {
         const name = String(d.name ?? 'tool');
         const args = (d.args ?? {}) as Record<string, unknown>;
-        const desc = describeToolAction(name, args);
+        const target = String(args.path ?? args.file_path ?? args.command ?? args.url ?? args.pattern ?? args.query ?? '').replace(/\s+/g, ' ').slice(0, 68);
+        const desc = target ? `${name}(${target})` : describeToolAction(name, args);
         this.agentState = desc;
         const block = this.ensureWorkingBlock();
         block.latestAction = desc;
@@ -1215,9 +1412,16 @@ export class OpenCodeTUI {
         const name = String(d.name ?? 'tool');
         const spill = d.spill_ref ? ' (spilled)' : '';
         const block = this.ensureWorkingBlock();
-        const label = `${d.ok ? 'Done' : 'Failed'}: ${name.replace(/_/g, ' ')}${spill}`;
-        block.latestAction = label;
-        block.steps!.push({ kind: 'tool', text: `  -> ${label}` });
+        const rawOut = String(d.ok ? (d.content ?? '') : (d.error ?? 'error')).trim();
+        const outLines = rawOut ? rawOut.split(/\r?\n/).filter((l) => l.trim().length > 0) : [];
+        const maxPrev = this.verboseMode ? 30 : 3;
+        const shown = outLines.slice(0, maxPrev);
+        const label = shown.length > 0
+          ? shown.map((l, idx) => (idx === 0 ? `  ⎿  ${l.slice(0, 120)}` : `     ${l.slice(0, 120)}`)).join('\n')
+            + (outLines.length > maxPrev ? `\n     … +${outLines.length - maxPrev} lines (ctrl+o to expand)` : '')
+          : `  ⎿  ${d.ok ? 'Done' : 'Failed'}: ${name.replace(/_/g, ' ')}${spill}`;
+        block.latestAction = shown[0] ? `⎿ ${shown[0].slice(0, 48)}` : `${d.ok ? 'Done' : 'Failed'}: ${name}`;
+        block.steps!.push({ kind: 'tool', text: label });
         return;
       }
       case 'todo.updated':
@@ -1244,13 +1448,41 @@ export class OpenCodeTUI {
         }
         return;
       }
+      case 'ui.question': {
+        const q = String(d.question ?? '').trim();
+        const qid = String(d.question_id ?? '').trim();
+        const opts = Array.isArray(d.options) ? d.options.map((o) => String(o)) : [];
+        if (q) {
+          if (qid) {
+            this.pendingQuestion = { questionId: qid, question: q, options: opts };
+          }
+          const lines = [`? Question: ${q}`];
+          opts.forEach((o, i) => lines.push(`  ${i + 1}. ${o}`));
+          lines.push('  (Type answer/number and press Enter, or type /skip)');
+          this.entries.push({ kind: 'system', text: lines.join('\n') });
+          this.statusText = 'Waiting for answer (type reply or /skip)';
+        }
+        return;
+      }
+      case 'ui.question.settled':
+        this.pendingQuestion = null;
+        return;
       case 'permission.mode':
         if (typeof d.mode === 'string') this.permissionMode = d.mode;
         return;
       case 'error':
+        this.stopSpinner();
+        this.pendingQuestion = null;
         this.entries.push({ kind: 'error', text: String(d.error ?? 'error') });
         return;
       case 'run.end': {
+        this.stopSpinner();
+        this.queuedPrompts = [];
+        this.pendingQuestion = null;
+        const elapsedMs = this.streamStartedAt > 0 ? performance.now() - this.streamStartedAt : 1000;
+        if (this.entries.length > 0) {
+          this.entries.push({ kind: 'system', text: formatDoneStamp(elapsedMs) });
+        }
         const usage = (d.usage ?? {}) as Record<string, number>;
         const outTok = Number(usage.output_tokens ?? 0);
         const inTok = Number(usage.input_tokens ?? 0);
@@ -1479,6 +1711,66 @@ export class OpenCodeTUI {
         this.scheduleRender();
         return;
       }
+    }
+
+    // Global TUI shortcuts: Ctrl+O verbose toggle, Shift+Tab mode cycle, Esc stop stream
+    if (ev.ctrl && ev.name === 'o') {
+      this.verboseMode = !this.verboseMode;
+      for (const e of this.entries) {
+        if (e.kind === 'working') e.expanded = this.verboseMode;
+      }
+      this.statusText = `Verbose transcript: ${this.verboseMode ? 'ON' : 'OFF'}`;
+      this.scheduleRender();
+      return;
+    }
+    if (ev.shift && ev.name === 'tab') {
+      const next = MODES[(MODES.indexOf(this.permissionMode as (typeof MODES)[number]) + 1) % MODES.length];
+      void this.setPermission(next);
+      return;
+    }
+    if (ev.name === 'escape' && this.streaming && !this.inputText.startsWith('/')) {
+      void this.cancelActiveRun();
+      return;
+    }
+
+    // Interactive arrow-key selection when a multi-choice question is active
+    if (this.pendingQuestion && this.pendingQuestion.options.length > 0 && !this.inputText) {
+      if (ev.name === 'up') {
+        this.questionIdx = Math.max(0, this.questionIdx - 1);
+        this.scheduleRender();
+        return;
+      }
+      if (ev.name === 'down') {
+        this.questionIdx = Math.min(this.pendingQuestion.options.length - 1, this.questionIdx + 1);
+        this.scheduleRender();
+        return;
+      }
+      if (ev.name === 'enter' && !ev.shift) {
+        this.inputText = String(this.questionIdx + 1);
+        this.questionIdx = 0;
+        void this.submitPrompt();
+        return;
+      }
+      if (ev.name === 'escape') {
+        this.inputText = '/skip';
+        this.questionIdx = 0;
+        void this.submitPrompt();
+        return;
+      }
+    }
+
+    // Double-Esc on empty composer opens Rewind / Revert checkpoint picker
+    if (ev.name === 'escape' && !this.streaming && !this.inputText) {
+      const now = Date.now();
+      if (now - this.lastEscAt < 600) {
+        this.lastEscAt = 0;
+        void this.handleSlash('/revert');
+        return;
+      }
+      this.lastEscAt = now;
+      this.statusText = 'Press Esc again to rewind turn';
+      this.scheduleRender();
+      return;
     }
 
     // Composer editing
@@ -1774,9 +2066,10 @@ export class OpenCodeTUI {
       }));
     }
     if (this.modal === 'thinking') {
-      return THINK_DEPTHS.map((d) => ({
-        label: `${d === this.thinkingDepth ? '* ' : '  '}${d}`,
-        desc: THINK_DESCS[d],
+      const list = this.supportedEfforts.length ? this.supportedEfforts : [...THINK_DEPTHS];
+      return [...list].reverse().map((d) => ({
+        label: `${d === this.thinkingDepth ? '* ' : '  '}${THINK_LABELS[d] ?? d}`,
+        desc: THINK_DESCS[d] ?? '',
         action: () => void this.setThinking(d),
       }));
     }
@@ -1901,41 +2194,30 @@ export class OpenCodeTUI {
 
     const pushUserCard = (text: string) => {
       transcriptLines.push('');
-      const bar = fg(pal.accent, '┃');
-      const cardW = innerMainW;
-      transcriptLines.push(leftMargin + bgLine(pal.bgPanel, padRight(`${bar} `, cardW)));
-      for (const l of wrapText(text, cardW - 4)) {
-        transcriptLines.push(leftMargin + bgLine(pal.bgPanel, padRight(`${bar}  ${fg(pal.text, l)}`, cardW)));
-      }
-      transcriptLines.push(leftMargin + bgLine(pal.bgPanel, padRight(`${bar} `, cardW)));
+      const promptMark = fgBold(pal.accent, '❯');
+      const wrapped = wrapText(text, innerMainW - 4);
+      wrapped.forEach((l, idx) => {
+        const pfx = idx === 0 ? `${promptMark} ` : '  ';
+        transcriptLines.push(`${leftMargin}${pfx}${fgBold(pal.text, l)}`);
+      });
     };
 
     if (this.entries.length === 0 && !this.modal && !this.getSlashMatches().length) {
-      // OpenCode-style centered empty-session hero screen
-      const logoLeft = [
-        '█▀▄▀█ █ █▀▀ █▀▀█ █▀▀█',
-        '█ █ █ █ █   █▄▄▀ █  █',
-        '▀   ▀ ▀ ▀▀▀ ▀ ▀▀ ▀▀▀▀',
+      const boxW = Math.min(68, Math.max(40, innerMainW - 4));
+      const shortM = (this.modelId || 'model').split('/').pop() || 'model';
+      const topRule = fg(pal.border, '╭─ ') + fgBold(pal.accent, 'micro-harness v0.3.0') + fg(pal.border, ' ' + '─'.repeat(Math.max(2, boxW - 24)) + '╮');
+      const botRule = fg(pal.border, '╰' + '─'.repeat(Math.max(2, boxW - 2)) + '╯');
+      const rowBox = (inner: string) => {
+        const pad = Math.max(0, boxW - 4 - visibleLen(inner));
+        return fg(pal.border, '│ ') + inner + ' '.repeat(pad) + fg(pal.border, ' │');
+      };
+      const heroLines = [
+        topRule,
+        rowBox(fg(pal.muted, 'Model: ') + fg(pal.text, shortM) + fg(pal.dim, ` (${this.providerId || 'local'})`)),
+        rowBox(fg(pal.muted, 'Dir:   ') + fg(pal.text, clipAnsi(shortHomePath(process.cwd(), os.homedir()), Math.max(12, boxW - 14)))),
+        rowBox(fg(pal.cyan, '/help') + fg(pal.dim, ' · ') + fg(pal.cyan, '/doctor') + fg(pal.dim, ' · ') + fg(pal.cyan, '/compact') + fg(pal.dim, ' · ') + fg(pal.cyan, '/cost')),
+        botRule,
       ];
-      const logoRight = [
-        '█  █ █▀▀█ █▀▀█ █▀▀▄ █▀▀ █▀▀ █▀▀',
-        '█▀▀█ █▄▄█ █▄▄▀ █  █ █▀▀ ▀▀█ ▀▀█',
-        '▀  ▀ ▀  ▀ ▀ ▀▀ ▀  ▀ ▀▀▀ ▀▀▀ ▀▀▀',
-      ];
-      const logoW = visibleLen(logoLeft[0]) + 1 + visibleLen(logoRight[0]);
-      const useFullLogo = mainW >= logoW + 4;
-      const heroLines: string[] = [];
-      if (useFullLogo) {
-        for (let i = 0; i < 3; i++) {
-          heroLines.push(fg(pal.muted, logoLeft[i]) + ' ' + fgBold(pal.text, logoRight[i]));
-        }
-      } else {
-        heroLines.push(fg(pal.muted, 'micro') + fgBold(pal.text, 'harness'));
-      }
-      heroLines.push('');
-      heroLines.push(
-        fg(pal.cyan, '/help') + fg(pal.dim, ' commands  ·  ') + fg(pal.cyan, '/settings') + fg(pal.dim, ' customize  ·  ') + fg(pal.cyan, '/sessions') + fg(pal.dim, ' resume'),
-      );
       const topPad = Math.max(1, Math.floor((mainRows - heroLines.length) / 2));
       for (let i = 0; i < topPad; i++) transcriptLines.push('');
       for (const hl of heroLines) {
@@ -1950,9 +2232,10 @@ export class OpenCodeTUI {
       } else if (entry.kind === 'assistant') {
         transcriptLines.push('');
         const mdLines = renderMarkdownLines(entry.text, contentW);
-        for (const l of mdLines) {
-          transcriptLines.push(`${leftMargin}  ${l}`);
-        }
+        mdLines.forEach((l, idx) => {
+          const bullet = idx === 0 ? fg(pal.text, '● ') : '  ';
+          transcriptLines.push(`${leftMargin}${bullet}${l}`);
+        });
         if (this.showTurnSummary) {
           const shortModel = (entry.modelLabel || this.modelId || 'model').split('/').pop() || 'model';
           const dur = entry.durationMs ? `${(entry.durationMs / 1000).toFixed(1)}s` : `${(this.lastLatencyMs / 1000).toFixed(1)}s`;
@@ -2014,25 +2297,64 @@ export class OpenCodeTUI {
             }
           };
 
-          const thinkLines: string[] = [];
-          const toolLines: string[] = [];
           const injLines: string[] = [];
           for (const st of steps) {
-            if (st.kind === 'thinking') {
-              const { title, body } = reasoningSummary(st.text);
-              const content = title ? `${title}\n${body}` : body;
-              for (const l of wrapText(content, contentW - 4)) thinkLines.push(fg(pal.muted, l));
-            } else if (st.kind === 'tool') {
-              for (const l of wrapText(st.text, contentW - 4)) toolLines.push(fg(pal.cyan, l));
-            } else if (st.kind === 'injection') {
+            if (st.kind === 'injection') {
               for (const l of wrapText(st.text, contentW - 4)) injLines.push(fg(pal.accent, l));
             }
           }
+          renderSection('injection', `Context · ${injCount}`, pal.accent, injLines, false);
 
           const durTag = this.lastTtftMs > 0 ? ` · ${this.lastTtftMs}ms` : '';
-          renderSection('thinking', `Thought${durTag}`, pal.gold, thinkLines, this.thinkingDisplay === 'show');
-          renderSection('tool', `Tools · ${toolCount}`, pal.cyan, toolLines, true);
-          renderSection('injection', `Context · ${injCount}`, pal.accent, injLines, false);
+          let thinkIdx = 0;
+          const thinkOpen = secState.thinking ?? (this.thinkingDisplay === 'show');
+          for (const st of steps) {
+            if (st.kind === 'thinking') {
+              thinkIdx += 1;
+              const label = `Thought #${thinkIdx}${thinkIdx === 1 ? durTag : ''}`;
+              transcriptLines.push('');
+              const thIdx = transcriptLines.length;
+              transcriptLines.push(`${leftMargin}  ${fg(pal.gold, `- ${label}`)}`);
+              transcriptClickMap.push({
+                lineIdx: thIdx,
+                onClick: () => {
+                  secState.thinking = !thinkOpen;
+                  this.scheduleRender();
+                },
+              });
+              if (thinkOpen) {
+                const { title, body } = reasoningSummary(st.text);
+                const content = title ? `${title}\n${body}` : body;
+                for (const l of wrapText(content, contentW - 4)) {
+                  transcriptLines.push(`${leftMargin}  ${fg(pal.border, '│')}  ${fg(pal.muted, l)}`);
+                }
+              }
+            } else if (st.kind === 'tool') {
+              const isResult = st.text.startsWith('  ⎿') || st.text.startsWith('  └');
+              if (isResult) {
+                for (const rawLine of st.text.split('\n')) {
+                  for (const l of wrapText(rawLine, contentW - 4)) {
+                    const trimmedL = l.trimStart();
+                    const color = l.includes('Failed:') || l.includes('ERROR:') || (trimmedL.startsWith('-') && !trimmedL.startsWith('---'))
+                      ? pal.red
+                      : trimmedL.startsWith('+') && !trimmedL.startsWith('+++')
+                        ? pal.green
+                        : trimmedL.startsWith('@@')
+                          ? pal.cyan
+                          : pal.muted;
+                    transcriptLines.push(`${leftMargin}  ${fg(color, l)}`);
+                  }
+                }
+              } else {
+                transcriptLines.push('');
+                const wrapped = wrapText(st.text, contentW - 4);
+                for (let wi = 0; wi < wrapped.length; wi++) {
+                  const prefix = wi === 0 ? `${fg(pal.green, '●')} ` : '  ';
+                  transcriptLines.push(`${leftMargin}  ${prefix}${wi === 0 ? fgBold(pal.text, wrapped[wi]) : fg(pal.cyan, wrapped[wi])}`);
+                }
+              }
+            }
+          }
         }
       } else if (entry.kind === 'error') {
         transcriptLines.push('');
@@ -2041,8 +2363,22 @@ export class OpenCodeTUI {
         }
       } else {
         transcriptLines.push('');
-        for (const l of wrapText(entry.text, contentW)) {
-          transcriptLines.push(`${leftMargin}  ${fg(pal.dim, l)}`);
+        if (entry.text.startsWith('※ recap:')) {
+          const rest = entry.text.slice('※ recap:'.length);
+          const wrapped = wrapText(rest.trim(), contentW - 10);
+          wrapped.forEach((l, idx) => {
+            if (idx === 0) {
+              transcriptLines.push(`${leftMargin}  ${fg(pal.accent, '※')} ${fgBold(pal.muted, 'recap:')} ${fgItalic(pal.muted, l)}`);
+            } else {
+              transcriptLines.push(`${leftMargin}    ${fgItalic(pal.muted, l)}`);
+            }
+          });
+        } else if (entry.text.startsWith('✻ ')) {
+          transcriptLines.push(`${leftMargin}  ${fg(pal.muted, entry.text)}`);
+        } else {
+          for (const l of wrapText(entry.text, contentW)) {
+            transcriptLines.push(`${leftMargin}  ${fg(pal.dim, l)}`);
+          }
         }
       }
     }
@@ -2142,39 +2478,61 @@ export class OpenCodeTUI {
       }
     }
 
-    // Elevated OpenCode Composer Card with thick purple left accent bar
+    // Live spinner / queued chips / interactive question hint above composer
+    if (this.pendingQuestion && this.pendingQuestion.options.length > 0) {
+      const qOpt = this.pendingQuestion.options[Math.min(this.questionIdx, this.pendingQuestion.options.length - 1)] ?? '';
+      const qLine = `${leftMargin}  ${fg(pal.gold, '❯')} ${fgBold(pal.text, `${this.questionIdx + 1}. ${qOpt}`)} ${fg(pal.dim, '(↑/↓ pick · Enter confirm · Esc skip)')}`;
+      if (frame.length > 1) frame[frame.length - 1] = bgLine(pal.bgBase, padRight(clipAnsi(qLine, cols), cols));
+    } else if (this.queuedPrompts.length > 0) {
+      const qPreview = this.queuedPrompts.map((q) => `[queued] ${q.slice(0, 36)}`).join('  ');
+      const qLine = `${leftMargin}  ${fg(pal.gold, qPreview)}`;
+      if (frame.length > 1) frame[frame.length - 1] = bgLine(pal.bgBase, padRight(clipAnsi(qLine, cols), cols));
+    } else if (this.streaming) {
+      const spin = SPINNER_FRAMES[this.spinnerIdx % SPINNER_FRAMES.length];
+      const elapsedS = this.streamStartedAt > 0 ? Math.max(0, Math.floor((performance.now() - this.streamStartedAt) / 1000)) : 0;
+      const spinLine = `${leftMargin}  ${fg(pal.accent, spin)} ${fg(pal.text, this.agentState || 'Thinking…')} ${fg(pal.dim, `(${elapsedS}s · esc to interrupt)`)}`;
+      if (frame.length > 1) frame[frame.length - 1] = bgLine(pal.bgBase, padRight(clipAnsi(spinLine, cols), cols));
+    }
     this.composerTopRow = frame.length + 1;
-    const compBar = fg(pal.accent, '┃');
+    const compBar = fgBold(pal.accent, '❯');
     const compW = innerMainW;
-    frame.push(bgLine(pal.bgBase, padRight(leftMargin + bgLine(pal.bgPanel, padRight(`${compBar} `, compW)), cols)));
+    frame.push(bgLine(pal.bgBase, padRight(leftMargin + fg(pal.border, '─'.repeat(Math.max(10, compW))), cols)));
 
     const showLines = inputLines.slice(-compBodyRows);
     for (let i = 0; i < compBodyRows; i++) {
       let content = showLines[i] ?? '';
       if (!this.inputText && i === 0) {
-        content = fg(pal.text, '█') + fg(pal.dim, ' Ask anything...  (/ commands · Ctrl+G settings)');
+        content = fg(pal.text, '█') + fg(pal.dim, ' Try "/help", "! <cmd>", or ask anything…');
       } else if (i === showLines.length - 1) {
         content = fg(pal.text, content) + fg(pal.text, '█');
       } else {
         content = fg(pal.text, content);
       }
-      const lineBody = bgLine(pal.bgPanel, padRight(clipAnsi(`${compBar}  ${content}`, compW), compW));
+      const pfx = i === 0 ? `${compBar} ` : '  ';
+      const lineBody = padRight(clipAnsi(`${pfx}${content}`, compW), compW);
       frame.push(bgLine(pal.bgBase, padRight(leftMargin + lineBody, cols)));
     }
 
-    // Clean clickable metadata row inside composer card:
-    //   auto · qwen4-35b-a3b Nvidia · medium       +img  settings
+    frame.push(bgLine(pal.bgBase, padRight(leftMargin + fg(pal.border, '─'.repeat(Math.max(10, compW))), cols)));
+
+    // Clean status row below composer:
+    //   ⏵⏵ accept edits on (shift+tab) · nemotron-3.5-super-vl-120b-a12b · ● high      +img  settings
     const metaRow = frame.length + 1;
-    const modeShort = this.permissionMode === 'full-access' ? 'full' : this.permissionMode === 'read-only' ? 'read' : 'auto';
+    const modeBadge = this.permissionMode === 'full-access'
+      ? '⚡ full access'
+      : this.permissionMode === 'read-only'
+        ? '⏸ plan mode'
+        : '⏵⏵ accept edits on';
     const shortModel = (this.modelId || 'model').split('/').pop() || 'model';
-    const provTitle = this.providerId ? this.providerId.charAt(0).toUpperCase() + this.providerId.slice(1) : '';
+    const effortIcon = EFFORT_ICONS[this.thinkingDepth] ?? '●';
+    const effortLabel = `${effortIcon} ${this.thinkingDepth}`;
     const leftSegs: Array<{ label: string; styled: string; onClick: () => void }> = [
-      { label: modeShort, styled: fg(pal.accent, modeShort), onClick: () => this.openPermissionsModal() },
-      { label: `${shortModel}${provTitle ? ' ' + provTitle : ''}`, styled: `${fg(pal.text, shortModel)}${provTitle ? ' ' + fg(pal.muted, provTitle) : ''}`, onClick: () => void this.openModelsModal() },
-      { label: this.thinkingDepth, styled: fg(pal.gold, this.thinkingDepth), onClick: () => this.openThinkingModal() },
+      { label: modeBadge, styled: fg(this.permissionMode === 'full-access' ? pal.gold : pal.accent, modeBadge), onClick: () => this.openPermissionsModal() },
+      { label: shortModel, styled: fg(pal.text, shortModel), onClick: () => void this.openModelsModal() },
+      { label: effortLabel, styled: fg(pal.gold, effortLabel), onClick: () => this.openThinkingModal() },
     ];
-    let metaLeft = `${compBar}  `;
-    let colCursor = padX + 4; // 1-indexed column inside terminal
+    let metaLeft = '  ';
+    let colCursor = padX + 3;
     leftSegs.forEach((seg, idx) => {
       if (idx > 0) {
         metaLeft += fg(pal.dim, ' · ');
@@ -2190,10 +2548,11 @@ export class OpenCodeTUI {
     if (this.attachedImages.length > 0) {
       rightControls.push({ label: `img:${this.attachedImages.length}`, color: pal.green, onClick: () => { this.attachedImages = []; this.scheduleRender(); } });
     }
+    rightControls.push({ label: this.verboseMode ? 'ctrl+o:on' : 'ctrl+o', color: this.verboseMode ? pal.green : pal.dim, onClick: () => { this.verboseMode = !this.verboseMode; this.scheduleRender(); } });
     rightControls.push({ label: '+img', color: pal.muted, onClick: () => this.openMediaExplorer() });
     rightControls.push({ label: 'settings', color: pal.muted, onClick: () => { this.modal = 'settings'; this.modalIdx = 0; this.modalScroll = 0; this.scheduleRender(); } });
     if (this.streaming) {
-      rightControls.push({ label: 'stop', color: pal.red, onClick: () => void this.cancelActiveRun() });
+      rightControls.push({ label: 'esc stop', color: pal.red, onClick: () => void this.cancelActiveRun() });
     }
 
     const rightPlain = rightControls.map((rc) => rc.label).join('  ');
@@ -2209,9 +2568,8 @@ export class OpenCodeTUI {
       metaRight += fg(rc.color, rc.label);
       rCol += rc.label.length;
     });
-    const metaBody = bgLine(pal.bgPanel, padRight(metaLeft + ' '.repeat(innerPad) + metaRight, compW));
+    const metaBody = padRight(metaLeft + ' '.repeat(innerPad) + metaRight, compW);
     frame.push(bgLine(pal.bgBase, padRight(leftMargin + metaBody, cols)));
-    frame.push(bgLine(pal.bgBase, padRight(leftMargin + bgLine(pal.bgPanel, padRight(`${compBar} `, compW)), cols)));
     this.composerBottomRow = frame.length;
 
     // Minimal OpenCode footer: ~/path/to/workspace        5.0K (0%)   ctrl+p commands

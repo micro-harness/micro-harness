@@ -1,8 +1,8 @@
 # Copyright (c) 2026 TrixSec
 # Licensed under the MIT License. See LICENSE file for details.
-# File: harness/core/permissions.py - Permission / sandbox access modes adapted from deepseek-harness.
+# File: harness/core/permissions.py - Permission / sandbox access modes.
 
-"""Permission / sandbox access modes adapted from deepseek-harness.
+"""Permission / sandbox access modes.
 
 Informed by:
 - packages/interaction/permission-presets (named user-facing modes)
@@ -113,7 +113,7 @@ class PermissionPolicy:
         return True, ""
 
     def context_note(self) -> str:
-        """Compact model-visible policy line (mirrors deepseek-harness `sandbox:policy`)."""
+        """Compact model-visible policy line."""
         if self.mode == PermissionMode.READ_ONLY:
             return f"[Permission mode: Read Only] Workspace: {self.workspace_root} (writes blocked)."
         if self.mode == PermissionMode.FULL_ACCESS:

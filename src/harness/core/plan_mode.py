@@ -1,8 +1,8 @@
 # Copyright (c) 2026 TrixSec
 # Licensed under the MIT License. See LICENSE file for details.
-# File: harness/core/plan_mode.py - Plan mode gate adapted from deepseek-harness `dsh-plan-mode`.
+# File: harness/core/plan_mode.py - Plan mode gate.
 
-"""Plan mode gate adapted from deepseek-harness `dsh-plan-mode`.
+"""Plan mode gate.
 
 Keeps the tool catalog stable for KV-cache reuse while blocking `write`/`exec`
 mutations until `exit_plan_mode` submits an approved plan.

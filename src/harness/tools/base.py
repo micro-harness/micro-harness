@@ -53,6 +53,13 @@ class ToolSpec:
     timeout_seconds: float = 60.0
     permission: str = "allow"  # "allow" | "deny"
     access: str = "read"  # "read" | "write" | "exec"
+    is_concurrency_safe: bool | None = None
+    defer_loading: bool = False
+
+    def effective_concurrency_safe(self) -> bool:
+        if self.is_concurrency_safe is not None:
+            return self.is_concurrency_safe
+        return self.access == "read"
 
     def to_openai_schema(self) -> dict[str, Any]:
         return {
@@ -73,6 +80,8 @@ def tool(
     timeout_seconds: float = 60.0,
     permission: str = "allow",
     access: str = "read",
+    is_concurrency_safe: bool | None = None,
+    defer_loading: bool = False,
 ) -> Any:
     """Decorator turning a sync or async Python function into a ToolSpec."""
 
@@ -85,6 +94,8 @@ def tool(
             timeout_seconds=timeout_seconds,
             permission=permission,
             access=access,
+            is_concurrency_safe=is_concurrency_safe,
+            defer_loading=defer_loading,
         )
 
     if fn is not None:

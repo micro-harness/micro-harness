@@ -23,7 +23,7 @@ python micro-harness/benchmarks/run_benchmarks.py
 | Traced memory on `import harness` | `461.3 KB` (peak `542.9 KB`) | `< 2 MB` | `O(1)` |
 | Required external runtime deps | `0` | `0` | - |
 
-### 2. Provider Catalog (`evan`-seeded)
+### 2. Provider Catalog
 
 | Metric | Measured | Complexity |
 |---|---|---|
@@ -82,7 +82,7 @@ Pluggable architectures were removed from Phase 3 scope per decision; `ReActArch
 
 ## Run 3 - Phase 4: Lightweight Swarm Engine & Multi-Turn Context (2026-12-21)
 
-Patterns adopted after analyzing `deepseek-harness/packages/team/agent-team/` (CAS revisions, dependency-gated claiming, advisory write-scope overlap warnings) and `hermes-agent/agent/subagents/registry.py` (`MAX_ANCESTOR_HOPS = 8`, bounded FIFO recent retention `recent_cap = 200`, spawn pause gate).
+Built-in CAS revisions, dependency-gated claiming, advisory write-scope overlap warnings, MAX_ANCESTOR_HOPS = 8, bounded FIFO recent retention, and spawn pause gates.py` (`MAX_ANCESTOR_HOPS = 8`, bounded FIFO recent retention `recent_cap = 200`, spawn pause gate).
 
 ### 1. Automated Suite
 
@@ -108,7 +108,7 @@ Patterns adopted after analyzing `deepseek-harness/packages/team/agent-team/` (C
 
 ## Run 4 - Phase 5: Incremental TTFT, Native Transports, MCP Adapter & CLI (2026-12-21)
 
-Patterns informed by `hermes-agent/agent/anthropic_adapter.py` (lazy zero-SDK Anthropic `x-api-key` vs. Bearer auth split) and `deepseek-harness/packages/mcp/mcp-client/` (reversible disposer-based MCP tool mounting).
+Lazy zero-SDK `x-api-key` vs. Bearer auth split and reversible disposer-based MCP tool mounting.
 
 ### 1. Automated Suite
 
@@ -127,7 +127,7 @@ Patterns informed by `hermes-agent/agent/anthropic_adapter.py` (lazy zero-SDK An
 
 ## Run 5 - Permission / Access Modes (`Read Only`, `Workspace Write`, `Full access`) (2026-12-21)
 
-Patterns adapted from `deepseek-harness/packages/interaction/permission-presets/` and `deepseek-harness/packages/sandbox/sandbox-policy/` (per-session override, workspace containment, disposer-based `register_writable_root`, durable `permission.mode` event, compact model-visible policy line).
+Patterns.mode` event, compact model-visible policy line).
 
 ### 1. Automated Suite
 
@@ -146,9 +146,7 @@ All checks passed: `{'t1_ro': True, 't2_blocked': True, 't3_context': True, 't3_
 
 ---
 
-## Run 6 - `time-context` & `context.injection` Events (2026-12-21)
-
-Adapted from `deepseek-harness/packages/context/time-context/` (`src/index.ts`, `README.md`): exact 3-line timestamp/zone/elapsed snapshot, `refresh_interval_ms` scheduling (default `600_000`), `<system-reminder>` framing, and durable `context.injection` event with `form: "snapshot"` and `supersedes_earlier: true`.
+## Run 6 - `time-context` & `context.injection` Events (2026-12-21).ts`, `README.md`): exact 3-line timestamp/zone/elapsed snapshot, `refresh_interval_ms` scheduling (default `600_000`), `<system-reminder>` framing, and durable `context.injection` event with `form: "snapshot"` and `supersedes_earlier: true`.
 
 ### 1. Automated Suite
 
@@ -164,7 +162,7 @@ Adapted from `deepseek-harness/packages/context/time-context/` (`src/index.ts`, 
 
 ## Run 7 - Standard Mode Session Plugins (`agent-instructions`, `tool-todo`) (2026-12-21)
 
-Studied `deepseek-harness/packages/bundle/sdk-preset/presets/standard.patch.yml` & `packages/context/agent-instructions/README.md`.
+Workspace instruction hierarchy with automatic deduplication.md`.
 
 ### 1. Automated Suite
 
@@ -179,9 +177,7 @@ All Standard-mode plugins active together (`DEFAULT_SYSTEM_PROMPT` + `agent_inst
 
 ---
 
-## Run 8 - Phase 6: Built-in Coding Tools & Repeat-Tool Guard (2026-12-21)
-
-Informed by `deepseek-harness/packages/guard/repeat-tool-reminder/` and `standard.patch.yml` (PowerShell on Windows / `sh` on POSIX).
+## Run 8 - Phase 6: Built-in Coding Tools & Repeat-Tool Guard (2026-12-21).patch.yml` (PowerShell on Windows / `sh` on POSIX).
 
 ### 1. Automated Suite
 
@@ -216,7 +212,7 @@ Informed by `deepseek-harness/packages/guard/repeat-tool-reminder/` and `standar
 
 ## Run 10 - Built-in `mirage` Image Handling Pipeline (2026-12-21)
 
-Patterns adapted from `evan/plugins/evan-perception/mcp/` (`artifacts.mjs`, `providers.mjs`, `server.mjs`): pure-stdlib magic-byte detection (`png`/`jpeg`/`gif`/`webp`), SHA-256 content-addressed `image_id` cached in SQLite WAL (`mirage.db`), untrusted visual-text prompt-injection scan, and exact routing (`mirage_enabled=True` → Mirage; disabled + vision model → direct; disabled + non-vision model → auto-fallback to Mirage).
+Patterns.mjs`, `providers.mjs`, `server.mjs`): pure-stdlib magic-byte detection (`png`/`jpeg`/`gif`/`webp`), SHA-256 content-addressed `image_id` cached in SQLite WAL (`mirage.db`), untrusted visual-text prompt-injection scan, and exact routing (`mirage_enabled=True` → Mirage; disabled + vision model → direct; disabled + non-vision model → auto-fallback to Mirage).
 
 ### 1. Automated Suite
 
@@ -245,7 +241,7 @@ Tested on the actual uploaded permission-mode screenshot (`media_1797802269211_6
 
 ## Run 12 - Phase 9: Retry, Session Title, Credentials, Image Offload & Auto-Mirage (2026-12-21)
 
-Informed by `deepseek-harness/packages/llm/llm-retry/README.md` (`normal` bounded exponential backoff `0.5s → 10s`, `10%` jitter, `Retry-After`) and `dsh-base` (`credentials-local`, `session-title`, `compaction-image-offload`).
+Bounded exponential backoff (`0.5s → 10s`, `10%` jitter, `Retry-After`), unified local credentials, automatic session titles, and compaction image offload.
 
 ### 1. Automated Suite
 

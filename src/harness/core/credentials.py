@@ -1,8 +1,8 @@
 # Copyright (c) 2026 TrixSec
 # Licensed under the MIT License. See LICENSE file for details.
-# File: harness/core/credentials.py - Unified credential resolver adapted from deepseek-harness `credentials-local`.
+# File: harness/core/credentials.py - Unified credential resolver.
 
-"""Unified credential resolver adapted from deepseek-harness `credentials-local`.
+"""Unified credential resolver.
 
 Precedence (first non-empty wins):
 1. Explicit caller override (`explicit`)

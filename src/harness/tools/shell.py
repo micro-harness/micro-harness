@@ -15,6 +15,7 @@ import atexit
 from collections import deque
 import os
 import pathlib
+import shutil
 import subprocess
 import threading
 import time
@@ -23,12 +24,19 @@ import uuid
 from .base import ToolSpec
 
 
-def _head_tail(text: str, *, head: int = 30, tail: int = 60) -> str:
+def _head_tail(text: str, *, head: int = 250, tail: int = 250, max_chars: int = 30_000) -> str:
+    if len(text) <= max_chars:
+        lines = text.splitlines()
+        if len(lines) <= head + tail + 10:
+            return text
     lines = text.splitlines()
-    if len(lines) <= head + tail + 10:
-        return text
-    omitted = len(lines) - head - tail
-    return "\n".join(lines[:head] + [f"... [{omitted} lines omitted] ..."] + lines[-tail:])
+    if len(lines) > head + tail + 10:
+        omitted = len(lines) - head - tail
+        text = "\n".join(lines[:head] + [f"... [{omitted} lines omitted] ..."] + lines[-tail:])
+    if len(text) > max_chars:
+        half = max_chars // 2
+        text = text[:half] + f"\n... [{len(text) - max_chars} chars omitted] ...\n" + text[-half:]
+    return text
 
 
 def _stderr_hint(returncode: int, body: str) -> str:
@@ -47,10 +55,80 @@ def _stderr_hint(returncode: int, body: str) -> str:
     return ""
 
 
-def make_shell_tools(workspace_root: pathlib.Path, *, default_timeout: float = 30.0) -> tuple[ToolSpec, ToolSpec]:
+def _split_unquoted_and(command: str) -> list[str]:
+    """Split shell command on unquoted `&&` so PowerShell 5.1 can chain safely."""
+    parts: list[str] = []
+    buf: list[str] = []
+    in_s = False
+    in_d = False
+    i = 0
+    n = len(command)
+    while i < n:
+        ch = command[i]
+        if ch == "'" and not in_d:
+            in_s = not in_s
+            buf.append(ch)
+            i += 1
+        elif ch == '"' and not in_s:
+            in_d = not in_d
+            buf.append(ch)
+            i += 1
+        elif ch == "\\" and in_d and i + 1 < n:
+            buf.append(ch)
+            buf.append(command[i + 1])
+            i += 2
+        elif not in_s and not in_d and command[i : i + 2] == "&&":
+            seg = "".join(buf).strip()
+            if seg:
+                parts.append(seg)
+            buf = []
+            i += 2
+        else:
+            buf.append(ch)
+            i += 1
+    tail = "".join(buf).strip()
+    if tail:
+        parts.append(tail)
+    return parts
+
+
+def _normalize_ps_command(command: str) -> str:
+    segs = _split_unquoted_and(command)
+    if len(segs) <= 1:
+        return command
+    expr = segs[0]
+    for seg in segs[1:]:
+        expr = f"{expr}; if ($?) {{ {seg} }}"
+    return expr
+
+
+def find_git_bash() -> str | None:
+    """Locate Git Bash on Windows (prefer real Git Bash over WindowsApps WSL stub)."""
+    if os.name != "nt":
+        return None
+    for cand in (
+        r"C:\Program Files\Git\bin\bash.exe",
+        r"C:\Program Files (x86)\Git\bin\bash.exe",
+        r"C:\Git\bin\bash.exe",
+    ):
+        if pathlib.Path(cand).is_file():
+            return cand
+    found = shutil.which("bash")
+    if found and "WindowsApps" not in found and pathlib.Path(found).is_file():
+        return found
+    return None
+
+
+def make_shell_tools(
+    workspace_root: pathlib.Path,
+    *,
+    default_timeout: float = 120.0,
+    on_job_exit: Any | None = None,
+) -> tuple[ToolSpec, ToolSpec]:
     """Return `(run_shell, shell_job)` supporting both foreground and async background processes."""
     root = workspace_root.resolve()
     is_win = os.name == "nt"
+    git_bash = find_git_bash() if is_win else None
     jobs: dict[str, dict[str, object]] = {}
     lock = threading.Lock()
 
@@ -70,15 +148,27 @@ def make_shell_tools(workspace_root: pathlib.Path, *, default_timeout: float = 3
 
     atexit.register(_cleanup_all)
 
-    def _spawn_bg(command: str) -> str:
-        argv = (
-            ["powershell", "-NoProfile", "-Command", command]
-            if is_win
-            else ["sh", "-c", command]
-        )
+    def _resolve_cwd(workdir: str) -> pathlib.Path:
+        if not workdir or not workdir.strip():
+            return root
+        cand = pathlib.Path(workdir.strip())
+        cand = (root / cand).resolve() if not cand.is_absolute() else cand.resolve()
+        if not cand.is_dir():
+            raise ValueError(f"workdir does not exist or is not a directory: {cand}")
+        return cand
+
+    def _build_argv(command: str) -> list[str]:
+        if git_bash:
+            return [git_bash, "-c", command]
+        if is_win:
+            return ["powershell", "-NoProfile", "-NonInteractive", "-Command", _normalize_ps_command(command)]
+        return ["sh", "-c", command]
+
+    def _spawn_bg(command: str, cwd: pathlib.Path) -> str:
+        argv = _build_argv(command)
         proc = subprocess.Popen(
             argv,
-            cwd=str(root),
+            cwd=str(cwd),
             stdin=subprocess.PIPE,
             stdout=subprocess.PIPE,
             stderr=subprocess.STDOUT,
@@ -88,6 +178,8 @@ def make_shell_tools(workspace_root: pathlib.Path, *, default_timeout: float = 3
         )
         buf: deque[str] = deque(maxlen=400)
 
+        jid = f"job_{uuid.uuid4().hex[:8]}"
+
         def _pump() -> None:
             assert proc.stdout is not None
             try:
@@ -96,14 +188,22 @@ def make_shell_tools(workspace_root: pathlib.Path, *, default_timeout: float = 3
                         buf.append(line.rstrip("\r\n"))
             except Exception:
                 pass
+            rc = proc.wait()
+            if on_job_exit is not None:
+                with lock:
+                    tail = "\n".join(list(buf)[-40:])
+                try:
+                    on_job_exit(jid, rc, tail)
+                except Exception:
+                    pass
 
         t = threading.Thread(target=_pump, daemon=True)
         t.start()
-        jid = f"job_{uuid.uuid4().hex[:8]}"
         with lock:
             jobs[jid] = {
                 "proc": proc,
                 "buf": buf,
+                "thread": t,
                 "command": command,
                 "started": time.time(),
             }
@@ -113,22 +213,23 @@ def make_shell_tools(workspace_root: pathlib.Path, *, default_timeout: float = 3
         command: str,
         timeout_seconds: float = default_timeout,
         background: bool = False,
+        workdir: str = "",
     ) -> str:
-        """Execute a shell command in the workspace root (or start in background when background=True)."""
+        """Execute a shell command in the workspace root or `workdir`."""
+        try:
+            cwd = _resolve_cwd(workdir)
+        except ValueError as exc:
+            return f"ERROR: {exc}"
         if background:
-            return await asyncio.to_thread(_spawn_bg, command)
+            return await asyncio.to_thread(_spawn_bg, command, cwd)
 
-        argv = (
-            ["powershell", "-NoProfile", "-NonInteractive", "-Command", command]
-            if is_win
-            else ["sh", "-c", command]
-        )
+        argv = _build_argv(command)
 
         def _exec() -> str:
             try:
                 proc = subprocess.run(
                     argv,
-                    cwd=str(root),
+                    cwd=str(cwd),
                     capture_output=True,
                     text=True,
                     timeout=timeout_seconds,
@@ -161,8 +262,9 @@ def make_shell_tools(workspace_root: pathlib.Path, *, default_timeout: float = 3
         job_id: str = "",
         input_text: str = "",
         tail_lines: int = 80,
+        timeout_seconds: float = 30.0,
     ) -> str:
-        """Manage background shell jobs: list, output, input, or kill."""
+        """Manage background shell jobs: list, output, wait, input, or kill."""
         act = (action or "list").strip().lower()
         with lock:
             if act == "list":
@@ -183,9 +285,27 @@ def make_shell_tools(workspace_root: pathlib.Path, *, default_timeout: float = 3
                 return f"Error: unknown job_id {job_id!r}"
             proc = info["proc"]
             buf = info["buf"]
+            pump = info.get("thread")
             assert isinstance(proc, subprocess.Popen)
             assert isinstance(buf, deque)
 
+        if act == "wait":
+            timeout = max(0.0, min(float(timeout_seconds), 600.0))
+            try:
+                await asyncio.to_thread(proc.wait, timeout=timeout)
+                if isinstance(pump, threading.Thread):
+                    await asyncio.to_thread(pump.join, 1.0)
+            except subprocess.TimeoutExpired:
+                pass
+            with lock:
+                n = max(1, min(int(tail_lines or 80), 400))
+                lines = list(buf)[-n:]
+            rc = proc.poll()
+            status = "running" if rc is None else f"exit={rc}"
+            body = "\n".join(lines) if lines else "(no output yet)"
+            return f"{job_id} ({status})\n{body}"
+
+        with lock:
             if act == "output":
                 rc = proc.poll()
                 status = "running" if rc is None else f"exit={rc}"
@@ -213,26 +333,34 @@ def make_shell_tools(workspace_root: pathlib.Path, *, default_timeout: float = 3
                         proc.kill()
                 return f"killed {job_id} (exit={proc.poll()})"
 
-        return "Error: action must be list, output, input, or kill."
+        return "Error: action must be list, output, wait, input, or kill."
 
     return (
         ToolSpec(
             name="run_shell",
             fn=run_shell,
             description=(
-                f"Run a {'PowerShell' if is_win else 'POSIX sh'} command in the workspace root "
-                "(set background=true for servers/watchers/long builds)."
+                f"Executes a {'Git Bash (POSIX sh)' if git_bash else ('PowerShell' if is_win else 'POSIX sh')} command and returns its output.\n\n"
+                + ("Use Unix shell syntax: `/dev/null` not `NUL`, forward slashes, `$VAR` not `%VAR%` or `$env:VAR`.\n" if git_bash else "")
+                + "- IMPORTANT: Avoid using this tool to run `find`, `grep`, `cat`, `head`, `tail`, `sed`, `awk`, or `echo` commands, unless explicitly instructed or after you have verified that a dedicated tool cannot accomplish your task. Instead, use the appropriate dedicated tool (`read_file`, `glob_files`, `grep_text`, `edit_file`, `write_file`).\n"
+                "- Command output is displayed to you, not reliably to the user.\n"
+                "- `background=true` runs the command detached: it keeps running across turns; inspect or kill it via `shell_job`.\n\n"
+                "# Git\n"
+                "- Interactive flags (`-i`, e.g. `git rebase -i`, `git add -i`) are not supported.\n"
+                "- Commit or push only when the user asks.\n"
+                "- Do not commit files that likely contain secrets (.env, credentials.json, etc)."
             ),
             parameters={
                 "type": "object",
                 "properties": {
                     "command": {"type": "string"},
+                    "workdir": {"type": "string", "description": "Optional working directory relative to workspace root."},
                     "timeout_seconds": {"type": "number"},
                     "background": {"type": "boolean"},
                 },
                 "required": ["command"],
             },
-            timeout_seconds=max(5.0, default_timeout + 5.0),
+            timeout_seconds=max(605.0, default_timeout + 5.0),
             access="exec",
         ),
         ToolSpec(
@@ -242,10 +370,11 @@ def make_shell_tools(workspace_root: pathlib.Path, *, default_timeout: float = 3
             parameters={
                 "type": "object",
                 "properties": {
-                    "action": {"type": "string", "enum": ["list", "output", "input", "kill"]},
+                    "action": {"type": "string", "enum": ["list", "output", "wait", "input", "kill"]},
                     "job_id": {"type": "string"},
                     "input_text": {"type": "string"},
                     "tail_lines": {"type": "integer"},
+                    "timeout_seconds": {"type": "number", "description": "Maximum wait duration for action=wait, capped at 600 seconds."},
                 },
                 "required": ["action"],
             },

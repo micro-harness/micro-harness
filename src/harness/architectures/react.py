@@ -27,7 +27,7 @@ def _micro_compact_messages(
     token_threshold: int = 0,
     force: bool = False,
 ) -> list[Message]:
-    """Token-budget-triggered tool-result pruner (`evan` `compaction-tool-result-pruner` pattern).
+    """Token-budget-triggered tool-result pruner.
 
     Keeps the SYSTEM + tool-schema prefix byte-identical for KV-cache hits and only
     prunes older `Role.TOOL` payloads when working tokens exceed `token_threshold`
@@ -69,21 +69,22 @@ class ReActArchitecture(Architecture):
     async def execute(self, ctx: ExecutionContext) -> RunResult:
         last_output = ""
 
-        # Explicit/curated memory recall (`evan` `auto-memory` pattern):
+        # Explicit/curated memory recall:
         # Injects curated MEMORY.md notes only (never raw cross-session transcripts).
         recalled_text = str(ctx.variables.get("_auto_memory") or "")
-        rc_sections = ctx.build_runtime_context_sections(recalled_text)
-        if rc_sections:
-            await ctx.emit(
-                "context.injection",
-                {
-                    "source": "runtime-context",
-                    "form": "snapshot",
-                    "supersedes_earlier": True,
-                    "sections": [{"name": s["name"], "text": s["text"][:500]} for s in rc_sections],
-                },
-                durable=True,
-            )
+        if len(ctx.messages) <= 1:
+            rc_sections = ctx.build_runtime_context_sections(recalled_text)
+            if rc_sections:
+                await ctx.emit(
+                    "context.injection",
+                    {
+                        "source": "runtime-context",
+                        "form": "snapshot",
+                        "supersedes_earlier": True,
+                        "sections": [{"name": s["name"], "text": s["text"][:500]} for s in rc_sections],
+                    },
+                    durable=True,
+                )
 
         while True:
             if ctx.cancelled:
@@ -119,7 +120,7 @@ class ReActArchitecture(Architecture):
             ctx.steps += 1
             await ctx.emit("step.start", {"step": ctx.steps}, durable=True)
 
-            # DeepSeek-Harness per-step dynamic resolution:
+            # Per-step dynamic resolution:
             # 1) Model switching mid-turn (emits durable `model.selection`)
             if ctx.model_resolver is not None:
                 resolved = ctx.model_resolver()
@@ -160,7 +161,7 @@ class ReActArchitecture(Architecture):
                         durable=True,
                     )
 
-            # 4) Mid-turn user steering messages queued for this session (deepseek-harness next-step inbox)
+            # 4) Mid-turn user steering messages queued for this session
             if ctx.steer_queue_getter is not None:
                 for steer_text in ctx.steer_queue_getter():
                     if not steer_text:
@@ -176,9 +177,6 @@ class ReActArchitecture(Architecture):
                     )
 
             model_msgs = ctx.build_model_messages(recalled_text)
-            pulse = ctx.variables.get("_repo_pulse") if ctx.steps == 1 else None
-            if pulse:
-                model_msgs.append(Message(role=Role.USER, content=str(pulse)))
 
             ctx_win = int(getattr(getattr(ctx.model, "capabilities", None), "context_window", 128_000) or 128_000)
             model_msgs = _micro_compact_messages(
@@ -187,7 +185,7 @@ class ReActArchitecture(Architecture):
                 token_threshold=max(64_000, int(ctx_win * 0.75)),
             )
 
-            # Soft wrap-up & pre-completion self-verification nudge before hitting step/wall limits
+            # Surface real remaining step/time budget without prescriptive rituals
             if not ctx.variables.get("_wrapup_nudged"):
                 near_steps = ctx.budget.max_steps > 4 and ctx.steps >= ctx.budget.max_steps - 2
                 near_wall = (
@@ -201,9 +199,8 @@ class ReActArchitecture(Architecture):
                         Message(
                             role=Role.USER,
                             content=(
-                                "[Budget Notice] Approaching step/time limit. Ensure every requested output file exists "
-                                "at the exact path, run a final verification command against the expected format/values, "
-                                "and conclude promptly."
+                                f"[Resource Signal] Step {ctx.steps}/{ctx.budget.max_steps} "
+                                f"(elapsed {ctx.elapsed:.0f}s). Conclude with your verified findings or next steps."
                             ),
                         )
                     )
@@ -234,37 +231,54 @@ class ReActArchitecture(Architecture):
 
             model_msgs = await ctx.plugins.run_waterfall("agent/pre-step", model_msgs, lambda m: _identity(m))
 
+            from ..core.compaction import (
+                auto_compact_with_model,
+                calculate_token_warning_state,
+                get_effective_context_window_size,
+            )
+
+            eff_win = get_effective_context_window_size(ctx_win)
+            est_tok = sum(estimate_tokens(m.content) for m in model_msgs)
+            if (
+                calculate_token_warning_state(est_tok, eff_win)["is_above_auto_compact_threshold"]
+                and not ctx.variables.get("_auto_compacted_step")
+                and len(model_msgs) > 8
+            ):
+                ctx.variables["_auto_compacted_step"] = ctx.steps
+                before_len = len(model_msgs)
+                model_msgs = await auto_compact_with_model(ctx.model, model_msgs, keep_recent=6)
+                if len(model_msgs) < before_len:
+                    await ctx.emit(
+                        "context.compacted",
+                        {"step": ctx.steps, "before": before_len, "after": len(model_msgs)},
+                        durable=True,
+                    )
+
             text_parts: list[str] = []
+            think_parts: list[str] = []
             tool_calls: list[ToolCall] = []
             step_usage = Usage()
 
             interrupted_by_steer = False
-            try:
-                async for chunk in ctx.model.stream(model_msgs, tools=schemas or None):
-                    if ctx.cancelled:
-                        break
-                    if ctx.steer_event.is_set():
-                        interrupted_by_steer = True
-                        break
-                    if chunk.thinking:
-                        await ctx.emit("thinking.delta", {"step": ctx.steps, "delta": chunk.thinking})
-                    if chunk.delta:
-                        text_parts.append(chunk.delta)
-                        await ctx.emit("token.delta", {"step": ctx.steps, "delta": chunk.delta})
-                    if chunk.tool_calls:
-                        tool_calls.extend(chunk.tool_calls)
-                    if chunk.usage is not None:
-                        step_usage.add(chunk.usage)
-            except Exception as exc:
-                err_l = str(exc).lower()
-                is_overflow = ("context" in err_l or "token" in err_l) and ("limit" in err_l or "length" in err_l or "400" in err_l)
-                if is_overflow and not ctx.variables.get("_overflow_retried") and not text_parts:
-                    ctx.variables["_overflow_retried"] = True
-                    trimmed = _micro_compact_messages(model_msgs, keep_recent=2, min_chars=80, force=True)
-                    async for chunk in ctx.model.stream(trimmed, tools=schemas or None):
+            finish_reason = ""
+            max_retries = 2
+            for attempt in range(max_retries + 1):
+                try:
+                    import inspect
+                    stream_params = inspect.signature(ctx.model.stream).parameters
+                    stream_kwargs: dict[str, Any] = {"tools": schemas or None}
+                    if "reasoning_effort" in stream_params:
+                        stream_kwargs["reasoning_effort"] = str(ctx.variables.get("_thinking_depth") or "medium")
+                    if "max_tokens" in stream_params:
+                        stream_kwargs["max_tokens"] = 32000
+                    async for chunk in ctx.model.stream(model_msgs, **stream_kwargs):
                         if ctx.cancelled:
                             break
+                        if ctx.steer_event.is_set():
+                            interrupted_by_steer = True
+                            break
                         if chunk.thinking:
+                            think_parts.append(chunk.thinking)
                             await ctx.emit("thinking.delta", {"step": ctx.steps, "delta": chunk.thinking})
                         if chunk.delta:
                             text_parts.append(chunk.delta)
@@ -273,9 +287,33 @@ class ReActArchitecture(Architecture):
                             tool_calls.extend(chunk.tool_calls)
                         if chunk.usage is not None:
                             step_usage.add(chunk.usage)
-                else:
+                        if getattr(chunk, "finish_reason", ""):
+                            finish_reason = str(chunk.finish_reason)
+                    break
+                except Exception as exc:
+                    err_l = str(exc).lower()
+                    is_overflow = ("context" in err_l or "token" in err_l) and ("limit" in err_l or "length" in err_l or "400" in err_l or "too long" in err_l)
+                    is_transient = any(tok in err_l for tok in ("429", "502", "503", "504", "timeout", "temporarily", "rate limit"))
+                    if is_overflow and not text_parts and int(ctx.variables.get("_overflow_retries", 0)) < 2:
+                        retries = int(ctx.variables.get("_overflow_retries", 0)) + 1
+                        ctx.variables["_overflow_retries"] = retries
+                        keep = 4 if retries == 1 else 1
+                        model_msgs = _micro_compact_messages(model_msgs, keep_recent=keep, min_chars=80, force=True)
+                        continue
+                    if is_transient and not text_parts and attempt < max_retries:
+                        await asyncio.sleep(0.5 * (2**attempt))
+                        continue
                     raise
 
+            if step_usage.cost_usd == 0.0 and (step_usage.input_tokens or step_usage.output_tokens):
+                from ..providers.cost import estimate_cost_usd
+
+                step_usage.cost_usd = estimate_cost_usd(
+                    ctx.active_model_spec,
+                    step_usage.input_tokens,
+                    step_usage.output_tokens,
+                    step_usage.cached_tokens,
+                )
             ctx.usage.add(step_usage)
             content = "".join(text_parts)
             if interrupted_by_steer:
@@ -293,7 +331,10 @@ class ReActArchitecture(Architecture):
                 continue
             last_output = content
 
-            assistant_msg = Message(role=Role.ASSISTANT, content=content, tool_calls=tool_calls)
+            msg_meta: dict[str, Any] = {}
+            if tool_calls and think_parts:
+                msg_meta["reasoning_content"] = "".join(think_parts)
+            assistant_msg = Message(role=Role.ASSISTANT, content=content, tool_calls=tool_calls, metadata=msg_meta)
             ctx.add_message(assistant_msg)
             if ctx.time_context is not None:
                 ctx.time_context.note_message(ctx.session_id)
@@ -318,6 +359,20 @@ class ReActArchitecture(Architecture):
                             )
                         continue
                 if (
+                    finish_reason in ("length", "max_tokens")
+                    and content.strip()
+                    and int(ctx.variables.get("_max_tok_cont", 0)) < 2
+                    and ctx.steps < ctx.budget.max_steps
+                ):
+                    ctx.variables["_max_tok_cont"] = int(ctx.variables.get("_max_tok_cont", 0)) + 1
+                    ctx.add_message(
+                        Message(
+                            role=Role.USER,
+                            content="Output hit max_tokens and was cut off. Continue directly from where you stopped.",
+                        )
+                    )
+                    continue
+                if (
                     not content.strip()
                     and ctx.steps > 1
                     and not ctx.variables.get("_empty_synth_nudged")
@@ -333,21 +388,6 @@ class ReActArchitecture(Architecture):
                             ),
                         )
                     )
-                    continue
-                if (
-                    ctx.variables.get("_unverified_edits")
-                    and not ctx.variables.get("_verify_nudged")
-                    and ctx.steps < ctx.budget.max_steps
-                ):
-                    ctx.variables["_verify_nudged"] = True
-                    nudge = Message(
-                        role=Role.USER,
-                        content=(
-                            "[Verification Check] You modified workspace files without running a verification "
-                            "command afterward. Run a quick test or syntax check on your output before concluding."
-                        ),
-                    )
-                    ctx.add_message(nudge)
                     continue
                 return RunResult(
                     run_id=ctx.run_id,
@@ -399,10 +439,31 @@ class ReActArchitecture(Architecture):
                     permission_policy=ctx.permission_policy,
                 )
 
-            results = await asyncio.gather(*(_run_tc(tc) for tc in tool_calls))
+            from ..tools.registry import partition_tool_calls
+
+            results_by_id: dict[str, ToolResult] = {}
+            for is_parallel, batch in partition_tool_calls(tool_calls, ctx.tools):
+                if is_parallel and len(batch) > 1:
+                    batch_res = await asyncio.gather(*(_run_tc(tc_item) for tc_item in batch))
+                    for tc_item, r_item in zip(batch, batch_res):
+                        results_by_id[tc_item.id] = r_item
+                else:
+                    for tc_item in batch:
+                        results_by_id[tc_item.id] = await _run_tc(tc_item)
+            results = [results_by_id[tc.id] for tc in tool_calls]
+            user_declined = False
             for res in results:
                 await ctx.emit("tool.result", {"step": ctx.steps, **res.to_dict()}, durable=True)
-                tool_content = res.content if res.ok else f"ERROR: {res.error}"
+                err_l = str(res.error or "").lower()
+                if not res.ok and any(p in err_l for p in ("user denied", "user rejected", "declined by user", "rejected by user")):
+                    user_declined = True
+                    tool_content = (
+                        "The user doesn't want to proceed with this tool use. The tool use was rejected "
+                        "(eg. if it was a file edit, the new_string was NOT written to the file). "
+                        "STOP what you are doing and wait for the user to tell you how to proceed."
+                    )
+                else:
+                    tool_content = res.content if res.ok else f"ERROR: {res.error}"
                 tool_msg = Message(
                     role=Role.TOOL,
                     content=tool_content,
@@ -412,6 +473,17 @@ class ReActArchitecture(Architecture):
                 ctx.add_message(tool_msg)
                 if ctx.memory is not None:
                     ctx.memory.append_session_message(tool_msg)
+            if user_declined:
+                return RunResult(
+                    run_id=ctx.run_id,
+                    agent_id=ctx.agent_id,
+                    session_id=ctx.session_id,
+                    status=RunStatus.COMPLETED,
+                    output="Stopped: tool use was declined by user.",
+                    steps=ctx.steps,
+                    usage=ctx.usage,
+                    messages=list(ctx.messages),
+                )
             if ctx.repeat_guard is not None:
                 for tc in tool_calls:
                     rem = await ctx.repeat_guard.observe_and_emit(

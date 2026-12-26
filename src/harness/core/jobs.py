@@ -1,8 +1,8 @@
 # Copyright (c) 2026 TrixSec
 # Licensed under the MIT License. See LICENSE file for details.
-# File: harness/core/jobs.py - Lightweight async background job manager (adapted from deepseek-harness packages/jobs).
+# File: harness/core/jobs.py - Lightweight async background job manager.
 
-"""Lightweight async background job manager (adapted from deepseek-harness packages/jobs)."""
+"""Lightweight async background job manager."""
 
 from __future__ import annotations
 

@@ -1,8 +1,8 @@
 # Copyright (c) 2026 TrixSec
 # Licensed under the MIT License. See LICENSE file for details.
-# File: harness/core/guards.py - Advisory repeat-tool-call loop guard adapted from deepseek-harness/packages/guard/repeat-tool-reminder.
+# File: harness/core/guards.py - Advisory repeat-tool-call loop guard.
 
-"""Advisory repeat-tool-call loop guard adapted from deepseek-harness/packages/guard/repeat-tool-reminder.
+"""Advisory repeat-tool-call loop guard.
 
 Tracks consecutive identical `(tool_name, canonical_args)` calls per session.
 Never vetoes calls; emits a durable `context.injection` reminder (`source: "repeat-tool-reminder"`)

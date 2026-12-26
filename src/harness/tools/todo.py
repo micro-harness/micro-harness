@@ -1,8 +1,8 @@
 # Copyright (c) 2026 TrixSec
 # Licensed under the MIT License. See LICENSE file for details.
-# File: harness/tools/todo.py - Per-session Todo list tool adapted from deepseek-harness `tool-todo`.
+# File: harness/tools/todo.py - Per-session Todo list tool.
 
-"""Per-session Todo list tool adapted from deepseek-harness `tool-todo`.
+"""Per-session Todo list tool.
 
 Supports `allow_parallel_in_progress` and emits durable `todo.updated` events
 so Web UIs and TUIs render live task checklists.

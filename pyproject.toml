@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "microharness"
-version = "0.1.0"
+version = "0.3.0"
 description = "Developer Experimental Preview: ultra-lightweight, zero-dependency Python agent runtime with 225+ built-in providers, L0-L4 SQLite memory, non-blocking swarm delegation, hot-reload extensibility, Mirage image pipeline, SSE streaming, and a zero-dep TypeScript TUI."
 readme = "README.md"
 license = { file = "LICENSE" }

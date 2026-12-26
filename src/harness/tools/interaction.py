@@ -128,8 +128,11 @@ def make_interaction_tools(
             name="ask_user",
             fn=ask_user,
             description=(
-                "Ask the user a concise question when you need confirmation, a choice, or missing information "
-                "before proceeding. Pauses execution until the user answers and returns their response."
+                "Use this tool only when you are blocked on a decision that is genuinely the user's to make: "
+                "one you cannot resolve from the request, the code, or sensible defaults.\n\n"
+                "Reserve this for decisions where the user's answer changes what you do next — not for choices "
+                "with a conventional default or facts you can verify in the codebase yourself. "
+                "Make each question stand on its own: if it depends on something you found, say so briefly."
             ),
             parameters={
                 "type": "object",
@@ -141,6 +144,7 @@ def make_interaction_tools(
                 },
                 "required": ["question"],
             },
+            timeout_seconds=max(30.0, timeout_s + 10.0),
             access="read",
         ),
     )

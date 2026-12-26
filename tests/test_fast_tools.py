@@ -232,10 +232,11 @@ def test_evan_parity_markdown_prompt_assembly_and_midstream_steer(tmp_path: path
     assert "```" in md and "x = 1" in md
     assert "secret" not in md
 
-    slim = assemble_system_prompt(DEFAULT_SYSTEM_PROMPT, {"read_file"})
+    slim = assemble_system_prompt("${MH_TOOL_GUIDANCE}", {"read_file"})
     assert "Active tools:" in slim
     assert "`read_file`" in slim
     assert "`browser`" not in slim
+    assert "# Harness" in DEFAULT_SYSTEM_PROMPT
 
     seen: list[list[str]] = []
 

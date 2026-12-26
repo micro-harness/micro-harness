@@ -5,7 +5,7 @@
 """Zero-dependency plugin & MCP installer/manager for `micro-harness`.
 
 Supports installing plugins from GitHub URLs (or local paths) across formats:
-- Claude Code (`.claude-plugin/plugin.json`)
+- Standard dot-plugin (`.claude-plugin/plugin.json`)
 - Codex (`.codex-plugin/plugin.json`)
 - Antigravity (`plugin.json`, `skills/`, `.mcp.json`)
 - Generic MCP / skill repositories (`mcp.json`, `.mcp.json`, `SKILL.md`)
@@ -24,7 +24,9 @@ import re
 import shutil
 import stat
 import subprocess
-from typing import Any
+from typing import Any, Callable
+import urllib.parse
+import urllib.request
 
 from ..tools.base import ToolSpec, tool as make_tool
 
@@ -34,7 +36,7 @@ class PluginRecord:
     name: str
     source: str
     path: str
-    format: str = "generic"  # claude-code | codex | antigravity | generic
+    format: str = "generic"  # plugin-manifest | codex | antigravity | generic
     enabled: bool = True
     version: str = ""
     description: str = ""
@@ -77,9 +79,9 @@ def parse_github_url(raw: str) -> tuple[str, str, str, str]:
 
 
 def detect_plugin_manifest(root: pathlib.Path) -> dict[str, Any]:
-    """Auto-detect Claude Code, Codex, Antigravity, or generic plugin layout."""
+    """Auto-detect standard plugin manifest (`.claude-plugin`, `.codex-plugin`, `plugin.json`) or generic layout."""
     candidates = [
-        ("claude-code", root / ".claude-plugin" / "plugin.json"),
+        ("plugin-manifest", root / ".claude-plugin" / "plugin.json"),
         ("codex", root / ".codex-plugin" / "plugin.json"),
         ("antigravity", root / "plugin.json"),
     ]
@@ -128,6 +130,34 @@ def detect_plugin_manifest(root: pathlib.Path) -> dict[str, Any]:
         "skills": skills,
         "mcp_configs": mcp_configs,
     }
+
+
+def search_skills_sh(query: str, limit: int = 8, timeout: float = 8.0) -> list[dict[str, Any]]:
+    """Query the public `skills.sh` registry (`vercel-labs/skills` ecosystem) for matching skills."""
+    q = (query or "").strip()
+    if not q:
+        return []
+    url = f"https://skills.sh/api/search?q={urllib.parse.quote(q)}&limit={max(1, min(int(limit), 20))}"
+    req = urllib.request.Request(url, headers={"User-Agent": "micro-harness", "Accept": "application/json"})
+    with urllib.request.urlopen(req, timeout=timeout) as resp:
+        data = json.loads(resp.read().decode("utf-8", errors="replace"))
+    raw_skills = data.get("skills") if isinstance(data, dict) else []
+    if not isinstance(raw_skills, list):
+        return []
+    out: list[dict[str, Any]] = []
+    for item in raw_skills:
+        if not isinstance(item, dict):
+            continue
+        out.append(
+            {
+                "id": str(item.get("id") or ""),
+                "source": str(item.get("source") or ""),
+                "skill_id": str(item.get("skillId") or item.get("name") or ""),
+                "name": str(item.get("name") or ""),
+                "installs": int(item.get("installs") or 0),
+            }
+        )
+    return out
 
 
 class ExtensionManager:
@@ -326,7 +356,11 @@ class ExtensionManager:
         self._save()
         return rec
 
-    def tools(self) -> tuple[ToolSpec, ...]:
+    def tools(
+        self,
+        *,
+        on_install: Callable[[PluginRecord], None] | None = None,
+    ) -> tuple[ToolSpec, ...]:
         """Expose unified plugin_manage and mcp_manage tools (saves 4 schemas per turn)."""
         mgr = self
 
@@ -335,18 +369,24 @@ class ExtensionManager:
             action: str = "list",
             name: str = "",
             github_url: str = "",
+            query: str = "",
             enabled: bool = True,
         ) -> str:
-            """Manage plugins: action=list|install|toggle."""
+            """Manage plugins & skills: action=list|search|install|toggle."""
             act = (action or "list").strip().lower()
             try:
                 if act == "list":
                     return json.dumps([p.to_dict() for p in mgr.plugins.values()])
+                if act == "search":
+                    return json.dumps(search_skills_sh(query or name))
                 if act == "install":
-                    return json.dumps(mgr.install_plugin(github_url, name=name).to_dict())
+                    rec = mgr.install_plugin(github_url, name=name)
+                    if on_install is not None:
+                        on_install(rec)
+                    return json.dumps(rec.to_dict())
                 if act == "toggle":
                     return json.dumps(mgr.toggle_plugin(name, enabled).to_dict())
-                return "ERROR: action must be list|install|toggle"
+                return "ERROR: action must be list|search|install|toggle"
             except Exception as exc:
                 return f"ERROR: {exc}"
 

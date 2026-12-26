@@ -12,16 +12,10 @@ from harness.providers.mock import MockProvider
 
 
 def test_default_system_prompt_is_production_grade_and_clean() -> None:
-    assert "What You Are For" in DEFAULT_SYSTEM_PROMPT
-    assert "How You Decide" in DEFAULT_SYSTEM_PROMPT
-    assert "Tool Usage Policy" in DEFAULT_SYSTEM_PROMPT
-    assert "Subagent Delegation and Steering" in DEFAULT_SYSTEM_PROMPT
-    assert "Editing and Engineering Discipline" in DEFAULT_SYSTEM_PROMPT
-    assert "Code Review Mindset" in DEFAULT_SYSTEM_PROMPT
-    assert "spawn_subagent" in DEFAULT_SYSTEM_PROMPT
-    assert "<subagent_completion" in DEFAULT_SYSTEM_PROMPT
-    # Must contain no em-dashes
-    assert "\u2014" not in DEFAULT_SYSTEM_PROMPT
+    assert "You are Micro Harness, TrixSec's official CLI." in DEFAULT_SYSTEM_PROMPT
+    assert "# Harness" in DEFAULT_SYSTEM_PROMPT
+    assert "# Memory" in DEFAULT_SYSTEM_PROMPT
+    assert "# Context management" in DEFAULT_SYSTEM_PROMPT
 
 
 def test_runtime_wires_full_builtin_toolset(tmp_path: pathlib.Path) -> None:
@@ -61,7 +55,8 @@ def test_runtime_wires_full_builtin_toolset(tmp_path: pathlib.Path) -> None:
         "run_shell",
         "todo_write",
         "todo_read",
-        "web_fetch",
+        "tool_search",
+        "schedule_wakeup",
         "update_goal",
         "get_goal",
         "spawn_subagent",

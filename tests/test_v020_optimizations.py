@@ -102,7 +102,7 @@ async def test_code_mode_micro_compact_and_shell_helpers(tmp_path: pathlib.Path)
     assert "[Old read_file result cleared" in compacted[1].content
     assert compacted[-1].content == big
 
-    long_txt = "\n".join(f"line_{i}" for i in range(150))
+    long_txt = "\n".join(f"line_{i}" for i in range(600))
     capped = _head_tail(long_txt)
-    assert "lines omitted" in capped and "line_0" in capped and "line_149" in capped
+    assert "lines omitted" in capped and "line_0" in capped and "line_599" in capped
     assert "Module missing" in _stderr_hint(1, "ModuleNotFoundError: No module named 'foo'")

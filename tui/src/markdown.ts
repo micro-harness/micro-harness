@@ -7,6 +7,8 @@ const c = {
   dim: (s: string) => `\x1b[2m${s}\x1b[0m`,
   code: (s: string) => `\x1b[38;5;222m${s}\x1b[0m`,
   codeBlock: (s: string) => `\x1b[38;5;151m${s}\x1b[0m`,
+  green: (s: string) => `\x1b[32m${s}\x1b[0m`,
+  red: (s: string) => `\x1b[31m${s}\x1b[0m`,
   heading: (s: string) => `\x1b[1;36m${s}\x1b[0m`,
 };
 
@@ -144,22 +146,56 @@ export function renderMarkdownLines(text: string, width: number): string[] {
   const maxW = Math.max(16, width);
   const out: string[] = [];
   let inFence = false;
+  let fenceLang = '';
+  const allLines = text.split('\n');
 
-  for (const rawLine of text.split('\n')) {
+  for (let li = 0; li < allLines.length; li++) {
+    const rawLine = allLines[li];
     const trimmed = rawLine.trimStart();
     const leadSpaces = rawLine.length - trimmed.length;
     const baseIndent = leadSpaces > 0 ? ' '.repeat(Math.min(leadSpaces, 8)) : '';
 
     if (trimmed.startsWith('```')) {
       inFence = !inFence;
-      const lang = trimmed.slice(3).trim();
-      out.push(c.dim(inFence ? `┌─ ${lang || 'code'}` : '└─'));
+      fenceLang = inFence ? trimmed.slice(3).trim().toLowerCase() : '';
+      out.push(c.dim(inFence ? `┌─ ${fenceLang || 'code'}` : '└─'));
       continue;
     }
     if (inFence) {
       const prefix = c.dim('│ ');
-      const body = c.codeBlock(rawLine);
+      let body = c.codeBlock(rawLine);
+      if (fenceLang === 'diff') {
+        if (rawLine.startsWith('+') && !rawLine.startsWith('+++')) body = c.green(rawLine);
+        else if (rawLine.startsWith('-') && !rawLine.startsWith('---')) body = c.red(rawLine);
+        else if (rawLine.startsWith('@@')) body = c.cyan(rawLine);
+      }
       out.push(...wrapAnsiLine(prefix + body, maxW, prefix));
+      continue;
+    }
+
+    // Markdown table block detection
+    if (trimmed.startsWith('|') && trimmed.endsWith('|') && li + 1 < allLines.length && /^\|[\s:|-]+\|$/.test(allLines[li + 1].trim())) {
+      const parseRow = (r: string) => r.trim().slice(1, -1).split('|').map((cell) => cell.trim());
+      const headers = parseRow(trimmed);
+      const rows: string[][] = [];
+      li += 2;
+      while (li < allLines.length && allLines[li].trim().startsWith('|') && allLines[li].trim().endsWith('|')) {
+        rows.push(parseRow(allLines[li]));
+        li += 1;
+      }
+      li -= 1;
+      const colWidths = headers.map((h, ci) => Math.min(28, Math.max(h.length, ...rows.map((r) => (r[ci] ?? '').length))));
+      const fmtRow = (cells: string[], isHead: boolean) =>
+        cells.map((cell, ci) => {
+          const w = colWidths[ci] ?? 10;
+          const clipped = cell.length > w ? cell.slice(0, Math.max(1, w - 1)) + '…' : cell.padEnd(w);
+          return isHead ? c.bold(clipped) : renderInline(clipped);
+        }).join(c.dim(' │ '));
+      out.push(...wrapAnsiLine(fmtRow(headers, true), maxW, ''));
+      out.push(c.dim(colWidths.map((w) => '─'.repeat(w)).join('─┼─')));
+      for (const r of rows) {
+        out.push(...wrapAnsiLine(fmtRow(r, false), maxW, ''));
+      }
       continue;
     }
 

@@ -239,7 +239,7 @@ print(result.results["synth"], result.peak_concurrency)
 ```
 
 ### 6. Effect-Based Plugins & Waterfall Hooks
-Every registration returns a `Disposer` callable (adapted from `deepseek-harness` / Cordis):
+Every registration returns a `Disposer` callable:
 ```python
 async def audit_tool(call, nxt):
     print("calling:", call.name, call.arguments)

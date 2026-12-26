@@ -1,8 +1,8 @@
 # Copyright (c) 2026 TrixSec
 # Licensed under the MIT License. See LICENSE file for details.
-# File: harness/swarm/registry.py - O(1) logical agent registry adapted from hermes-agent/agent/subagents/registry.py.
+# File: harness/swarm/registry.py - O(1) logical agent registry.py.
 
-"""O(1) logical agent registry adapted from hermes-agent/agent/subagents/registry.py.
+"""O(1) logical agent registry.py.
 
 Features:
 - Lightweight logical records (no OS processes/threads).

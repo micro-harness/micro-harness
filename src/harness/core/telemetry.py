@@ -1,8 +1,8 @@
 # Copyright (c) 2026 TrixSec
 # Licensed under the MIT License. See LICENSE file for details.
-# File: harness/core/telemetry.py - Feedback-only opt-in telemetry hook (adapted from deepseek-harness `session-telemetry-otel`).
+# File: harness/core/telemetry.py - Feedback-only opt-in telemetry hook.
 
-"""Feedback-only opt-in telemetry hook (adapted from deepseek-harness `session-telemetry-otel`).
+"""Feedback-only opt-in telemetry hook.
 
 Zero overhead when disabled (the default). Ordinary activity never triggers export.
 Respects `MICRO_HARNESS_TELEMETRY_DISABLED` env var.

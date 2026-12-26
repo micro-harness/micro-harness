@@ -1,8 +1,8 @@
 # Copyright (c) 2026 TrixSec
 # Licensed under the MIT License. See LICENSE file for details.
-# File: harness/core/time_context.py - Opt-in request clock context plugin adapted from deepseek-harness/packages/context/time-context.
+# File: harness/core/time_context.py - Opt-in request clock context plugin.
 
-"""Opt-in request clock context plugin adapted from deepseek-harness/packages/context/time-context.
+"""Opt-in request clock context plugin.
 
 Features:
 - Formats current ISO timestamp with numeric offset and IANA time zone.

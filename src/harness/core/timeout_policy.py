@@ -1,8 +1,8 @@
 # Copyright (c) 2026 TrixSec
 # Licensed under the MIT License. See LICENSE file for details.
-# File: harness/core/timeout_policy.py - Per-tool deadline waterfall hook adapted from deepseek-harness `timeout-policy`.
+# File: harness/core/timeout_policy.py - Per-tool deadline waterfall hook.
 
-"""Per-tool deadline waterfall hook adapted from deepseek-harness `timeout-policy`."""
+"""Per-tool deadline waterfall hook."""
 
 from __future__ import annotations
 

@@ -1,8 +1,8 @@
 # Copyright (c) 2026 TrixSec
 # Licensed under the MIT License. See LICENSE file for details.
-# File: harness/tools/web.py - Zero-dependency HTTP(S) web_fetch with SSRF protection (adapted from deepseek-harness `web-fetch-http`).
+# File: harness/tools/web.py - Zero-dependency HTTP(S) web_fetch with SSRF protection.
 
-"""Zero-dependency HTTP(S) web_fetch with SSRF protection (adapted from deepseek-harness `web-fetch-http`)."""
+"""Zero-dependency HTTP(S) web_fetch with SSRF protection."""
 
 from __future__ import annotations
 
@@ -35,7 +35,7 @@ def _is_hidden(attrs_map: dict[str, str | None]) -> bool:
 
 
 class _MarkdownExtractor(HTMLParser):
-    """Evan-style HTML->Markdown converter using Python stdlib HTMLParser."""
+    """Stdlib HTML->Markdown converter using Python stdlib HTMLParser."""
 
     def __init__(self) -> None:
         super().__init__()
@@ -237,6 +237,7 @@ def make_web_fetch_tool(
         },
         timeout_seconds=timeout_seconds + 5.0,
         access="read",
+        defer_loading=True,
     )
 
 
@@ -266,6 +267,7 @@ def make_web_search_tool(
             "required": ["query"],
         },
         access="read",
+        defer_loading=True,
     )
 
 

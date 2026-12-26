@@ -43,11 +43,11 @@ async def _serve(args: argparse.Namespace) -> int:
         except Exception:
             saved = {}
 
-    chosen_model = args.model or str(saved.get("model") or "nvidia:qwen/qwen4-35b-a3b")
+    chosen_model = args.model or str(saved.get("model") or "nvidia:nvidia/nemotron-3.5-super-vl-120b-a12b")
     chosen_workspace = args.workspace or (str(saved["workspace_root"]) if saved.get("workspace_root") and pathlib.Path(str(saved["workspace_root"])).is_dir() else None)
-    genui_enabled = bool(saved.get("genui_enabled", False))
+    genui_enabled = bool(saved.get("genui_enabled", True))
     mirage_enabled = bool(args.mirage or saved.get("mirage_enabled", False))
-    time_context = bool(saved.get("time_context", True))
+    time_context = bool(saved.get("time_context", False))
 
     rt = Runtime(
         storage=args.storage,
@@ -62,20 +62,17 @@ async def _serve(args: argparse.Namespace) -> int:
         enable_delegation=args.coding_tools,
         enable_extensions=True,
         enable_hot_reload=True,
-        enable_adaptation=True,
         enable_automations=True,
         enable_genui=genui_enabled,
         repeat_guard=True,
         mirage_enabled=mirage_enabled,
     )
-    ContextCompactor().attach(rt.plugins)
-    soul = load_soul()
-    instructions = compose_system_prompt(DEFAULT_SYSTEM_PROMPT, soul)
+    instructions = DEFAULT_SYSTEM_PROMPT
     agent = Agent(
         id="server",
         model=chosen_model,
         instructions=instructions,
-        budget=Budget(max_steps=64, max_tokens=None),
+        budget=Budget(max_steps=500, max_tokens=None),
     )
     srv = SSEServer(rt, host=args.host, port=args.port, default_agent=agent)
     host, port = await srv.start()
@@ -101,7 +98,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--storage", default="./.micro_harness_data")
     parser.add_argument("--workspace", default=None)
     parser.add_argument("--permission", default="workspace-write")
-    parser.add_argument("--coding-tools", action="store_true")
+    parser.add_argument("--coding-tools", action=argparse.BooleanOptionalAction, default=True)
     parser.add_argument("--mirage", action="store_true")
     args = parser.parse_args(argv)
     return asyncio.run(_serve(args))

@@ -5,7 +5,7 @@
 """Shared zero-dependency incremental streaming HTTP transports for 225+ providers.
 
 Patterns informed by:
-- hermes-agent/agent/anthropic_adapter.py (never eagerly import vendor SDKs;
+- Lazy zero-SDK transport (never eagerly import vendor SDKs;
   x-api-key vs. Bearer auth detection for Anthropic endpoints)
 - True incremental SSE streaming via `loop.call_soon_threadsafe` + `asyncio.Queue`
   so UIs/TUIs receive every token delta immediately with zero external deps.
@@ -242,6 +242,21 @@ class _BaseTransport:
         )
 
 
+_EXTENDED_REASONING_HINTS = (
+    "nemotron", "opus", "sonnet", "fable", "claude-4", "claude-5",
+    "o1", "o3", "o4", "r1", "qwq", "qwen3", "qwen4",
+    "deepseek-reasoner", "thinking", "reasoning", "gemini-2.5", "gemini-3",
+)
+
+
+def supported_efforts_for_model(model_spec: str) -> tuple[str, ...]:
+    """Return supported effort levels for a model."""
+    low = (model_spec or "").lower()
+    if any(h in low for h in _EXTENDED_REASONING_HINTS):
+        return ("off", "low", "medium", "high", "xhigh", "max")
+    return ("off", "low", "medium", "high")
+
+
 class OpenAICompatTransport(_BaseTransport):
     """Shared incremental SSE transport covering ~200+ OpenAI-compatible providers."""
 
@@ -252,7 +267,7 @@ class OpenAICompatTransport(_BaseTransport):
         *,
         api_key: str | None = None,
         base_url: str | None = None,
-        timeout: float = 120.0,
+        timeout: float = 600.0,
     ) -> None:
         self.profile = profile
         self.model_id = model_id
@@ -272,20 +287,21 @@ class OpenAICompatTransport(_BaseTransport):
             if m.role == Role.TOOL:
                 out.append({"role": "tool", "tool_call_id": m.tool_call_id or "", "content": m.content})
             elif m.tool_calls:
-                out.append(
-                    {
-                        "role": str(m.role),
-                        "content": m.content or None,
-                        "tool_calls": [
-                            {
-                                "id": tc.id,
-                                "type": "function",
-                                "function": {"name": tc.name, "arguments": json.dumps(tc.arguments)},
-                            }
-                            for tc in m.tool_calls
-                        ],
-                    }
-                )
+                entry: dict[str, Any] = {
+                    "role": str(m.role),
+                    "content": m.content or None,
+                    "tool_calls": [
+                        {
+                            "id": tc.id,
+                            "type": "function",
+                            "function": {"name": tc.name, "arguments": json.dumps(tc.arguments)},
+                        }
+                        for tc in m.tool_calls
+                    ],
+                }
+                if isinstance(m.metadata, dict) and m.metadata.get("reasoning_content"):
+                    entry["reasoning_content"] = m.metadata["reasoning_content"]
+                out.append(entry)
             elif m.images:
                 blocks: list[dict[str, Any]] = []
                 if m.content:
@@ -304,6 +320,7 @@ class OpenAICompatTransport(_BaseTransport):
         tools: list[dict[str, Any]] | None = None,
         temperature: float | None = None,
         max_tokens: int | None = None,
+        reasoning_effort: str | None = None,
     ) -> AsyncIterator[ModelChunk]:
         if not self.base_url:
             raise ValueError(f"Provider {self.profile.id!r} has no base_url configured.")
@@ -320,12 +337,34 @@ class OpenAICompatTransport(_BaseTransport):
             payload["temperature"] = temperature
         if max_tokens is not None:
             payload["max_tokens"] = max_tokens
+        if reasoning_effort == "off":
+            payload["chat_template_kwargs"] = {"enable_thinking": False}
+        elif reasoning_effort in ("low", "medium", "high", "xhigh", "max"):
+            payload["reasoning_effort"] = reasoning_effort
 
         tc_buf: dict[int, dict[str, Any]] = {}
-        async for line in _stream_sse_lines(url, self._headers(), payload, self.timeout):
-            chunk = _parse_openai_sse_line(line, tc_buf)
-            if chunk is not None:
-                yield chunk
+        emitted_any = False
+        try:
+            async for line in _stream_sse_lines(url, self._headers(), payload, self.timeout):
+                chunk = _parse_openai_sse_line(line, tc_buf)
+                if chunk is not None:
+                    emitted_any = True
+                    yield chunk
+        except urllib.error.HTTPError as exc:
+            if (
+                exc.code == 400
+                and not emitted_any
+                and ("reasoning_effort" in payload or "chat_template_kwargs" in payload)
+            ):
+                payload.pop("reasoning_effort", None)
+                payload.pop("chat_template_kwargs", None)
+                tc_buf = {}
+                async for line in _stream_sse_lines(url, self._headers(), payload, self.timeout):
+                    chunk = _parse_openai_sse_line(line, tc_buf)
+                    if chunk is not None:
+                        yield chunk
+            else:
+                raise
 
 
 class AnthropicMessagesTransport(_BaseTransport):
@@ -338,7 +377,7 @@ class AnthropicMessagesTransport(_BaseTransport):
         *,
         api_key: str | None = None,
         base_url: str | None = None,
-        timeout: float = 120.0,
+        timeout: float = 600.0,
     ) -> None:
         self.profile = profile
         self.model_id = model_id
@@ -353,7 +392,7 @@ class AnthropicMessagesTransport(_BaseTransport):
             "anthropic-version": "2023-06-01",
         }
         if self.api_key:
-            # Mirrors hermes-agent/agent/anthropic_adapter.py auth split
+            # x-api-key vs. Bearer auth split
             if self.api_key.startswith("sk-ant-oat"):
                 h["Authorization"] = f"Bearer {self.api_key}"
             else:
@@ -404,11 +443,27 @@ class AnthropicMessagesTransport(_BaseTransport):
         payload: dict[str, Any] = {
             "model": self.model_id,
             "messages": conv,
-            "max_tokens": max_tokens or 1024,
+            "max_tokens": max_tokens or 32000,
             "stream": True,
         }
         if system_text:
-            payload["system"] = system_text
+            payload["system"] = [
+                {"type": "text", "text": system_text, "cache_control": {"type": "ephemeral"}}
+            ]
+        if conv:
+            last_msg = dict(conv[-1])
+            c = last_msg.get("content")
+            if isinstance(c, str):
+                last_msg["content"] = [
+                    {"type": "text", "text": c, "cache_control": {"type": "ephemeral"}}
+                ]
+            elif isinstance(c, list) and c:
+                last_blocks = [dict(b) if isinstance(b, dict) else b for b in c]
+                if isinstance(last_blocks[-1], dict) and last_blocks[-1].get("type") not in ("thinking", "redacted_thinking"):
+                    last_blocks[-1]["cache_control"] = {"type": "ephemeral"}
+                last_msg["content"] = last_blocks
+            conv = [*conv[:-1], last_msg]
+            payload["messages"] = conv
         if temperature is not None:
             payload["temperature"] = temperature
         if tools:
@@ -459,7 +514,7 @@ class GoogleGenAITransport(_BaseTransport):
         *,
         api_key: str | None = None,
         base_url: str | None = None,
-        timeout: float = 120.0,
+        timeout: float = 600.0,
     ) -> None:
         self.profile = profile
         self.model_id = model_id

@@ -26,7 +26,7 @@ class Runtime:
         *,
         storage: str | pathlib.Path | None = None,
         spill_dir: str | pathlib.Path | None = None,
-        spill_threshold_bytes: int = 16_384,
+        spill_threshold_bytes: int = 100_000,
         max_event_history: int = 512,
         permission_mode: str = "workspace-write",
         workspace_root: str | pathlib.Path | None = None,
@@ -35,14 +35,13 @@ class Runtime:
         time_refresh_interval_ms: int = 600_000,
         agent_instructions: bool = False,
         agent_instructions_max_bytes: int = 65_536,
-        enable_todo: bool = False,
-        enable_coding_tools: bool = False,
-        enable_web_tools: bool = False,
+        enable_todo: bool = True,
+        enable_coding_tools: bool = True,
+        enable_web_tools: bool = True,
         enable_goal_tools: bool = False,
-        enable_delegation: bool = False,
+        enable_delegation: bool = True,
         enable_extensions: bool = False,
         enable_hot_reload: bool = False,
-        enable_adaptation: bool = False,
         enable_genui: bool = False,
         enable_automations: bool = False,
         repeat_guard: bool = False,
@@ -84,14 +83,12 @@ class Runtime:
         self._enable_delegation = enable_delegation
         self._enable_extensions = enable_extensions
         self._enable_hot_reload = enable_hot_reload
-        self._enable_adaptation = enable_adaptation
         self._enable_genui = enable_genui
         self._enable_automations = enable_automations
         self._automations: Any | None = None
         self._delegators: dict[str, Any] = {}
         self._extensions: Any | None = None
         self._hot_reloader: Any | None = None
-        self._adaptation: Any | None = None
         self._custom_tools: dict[str, Any] = {}
         self._custom_routes: dict[tuple[str, str], Any] = {}
         self._repeat_guard: Any | None = None
@@ -102,6 +99,9 @@ class Runtime:
         from .jobs import JobManager
 
         self.jobs = JobManager(self.event_bus)
+        from .file_history import FileHistoryStore
+
+        self._file_history = FileHistoryStore()
         self._storage_path = pathlib.Path(storage) if storage else None
         self._mirage_enabled = mirage_enabled
         self._mirage_processor = mirage_processor
@@ -166,16 +166,6 @@ class Runtime:
         return self._hot_reloader
 
     @property
-    def adaptation(self) -> Any:
-        if self._adaptation is None:
-            from .adaptation import UserAdaptationEngine
-
-            p = (self._storage_path / "user_profile.json") if self._storage_path else None
-            self._adaptation = UserAdaptationEngine(p)
-            self._adaptation.attach(self)
-        return self._adaptation
-
-    @property
     def automations(self) -> Any:
         if self._automations is None:
             from .automations import AutomationManager
@@ -212,7 +202,7 @@ class Runtime:
         return list(hist)
 
     async def set_workspace_root(self, path: str | pathlib.Path) -> pathlib.Path:
-        """Switch the active workspace root live (inspired by deepseek-harness workspace-root/change)."""
+        """Switch the active workspace root live."""
         target = pathlib.Path(str(path).strip()).expanduser().resolve()
         if not target.exists() or not target.is_dir():
             raise ValueError(f"Workspace directory does not exist: {target}")
@@ -291,6 +281,8 @@ class Runtime:
         if self._memory_manager is None:
             raise RuntimeError("Memory manager is not enabled on this runtime")
         info = self._memory_manager.revert_to_user_turn(session_id=session_id, user_turn_index=user_turn_index)
+        restored_files = self._file_history.restore_from_turn(session_id, user_turn_index)
+        info["restored_files"] = restored_files
         await self.event_bus.emit(
             StreamEvent(
                 type="session.reverted",
@@ -577,6 +569,8 @@ class Runtime:
         provider = self._resolve_provider(agent.model)
         arch = self._resolve_architecture(agent.architecture)
         tools = self._build_tool_registry(agent)
+        mcp_close: Any | None = None
+        mcp_status: list[str] = []
         if self._enable_coding_tools:
             from ..tools.code_mode import make_code_mode_tool
             from ..tools.fs import make_fs_tools
@@ -584,7 +578,16 @@ class Runtime:
 
             for fspec in make_fs_tools(self._workspace_root):
                 tools.register(fspec)
-            for sspec in make_shell_tools(self._workspace_root):
+            for sspec in make_shell_tools(
+                self._workspace_root,
+                on_job_exit=lambda jid, rc, tail: self.steer(
+                    sid,
+                    f"<task-notification>\n<task-id>{jid}</task-id>\n"
+                    f"<status>{'completed' if rc == 0 else 'failed'}</status>\n"
+                    f"<exit-code>{rc}</exit-code>\n"
+                    f"<output>{tail[:1500]}</output>\n</task-notification>",
+                ),
+            ):
                 tools.register(sspec)
             tools.register(make_code_mode_tool(self._workspace_root))
         if self._todo_store is not None:
@@ -623,7 +626,7 @@ class Runtime:
                 agent_id=agent.id,
             ):
                 tools.register(gspec)
-        if self._enable_delegation and not agent.id.startswith("sub_"):
+        if self._enable_delegation and not agent.id.startswith("sub_") and tools.get("spawn_subagent") is None:
             from ..swarm.delegation import SubagentDelegator
 
             delegator = self._delegators.get(sid)
@@ -643,6 +646,14 @@ class Runtime:
         if self._enable_extensions:
             for espec in self.extensions.tools():
                 tools.register(espec)
+            if self.extensions.mcps:
+                from ..tools.mcp import connect_mcp_servers
+
+                _, mcp_close, mcp_errors = await connect_mcp_servers(
+                    tools,
+                    list(self.extensions.mcps.values()),
+                )
+                mcp_status.extend(f"MCP connection unavailable: {error}" for error in mcp_errors)
         if self._enable_hot_reload:
             # Cheap O(1) mtime check before every turn; updates agent instructions live.
             def _update_instructions(new_text: str) -> None:
@@ -656,8 +667,20 @@ class Runtime:
             tools.register(self.hot_reloader.make_tool(self, on_instructions_changed=_update_instructions))
         for cspec in self._custom_tools.values():
             tools.register(cspec)
-        if self._enable_adaptation and prompt:
-            self.adaptation.observe(prompt)
+        if self._enable_coding_tools and self._workspace_root is not None:
+            from ..tools.lsp import make_lsp_tools
+            from ..tools.extra_tools import make_extra_tools
+            from ..tools.deferred_tools import make_deferred_tools
+
+            for lspec in make_lsp_tools(self._workspace_root):
+                tools.register(lspec)
+            for c_extra in make_extra_tools(self._workspace_root, runtime=self, session_id=sid):
+                tools.register(c_extra)
+            for c_tool in make_deferred_tools(self._workspace_root, runtime=self, session_id=sid):
+                tools.register(c_tool)
+        from ..tools.tool_search import make_tool_search_tool
+
+        tools.register(make_tool_search_tool(tools))
         if self._enable_genui:
             from ..tools.genui import make_genui_tools
 
@@ -703,7 +726,7 @@ class Runtime:
 
         skill_dirs: list[pathlib.Path] = []
         if self._workspace_root is not None:
-            for rel in (".mh/skills", ".claude/skills", "skills"):
+            for rel in (".mh/skills", ".claude/skills", ".agents/skills", "skills"):
                 cand = self._workspace_root / rel
                 if cand.is_dir():
                     skill_dirs.append(cand)
@@ -716,26 +739,57 @@ class Runtime:
                 pp = pathlib.Path(plug.path)
                 if pp.is_dir():
                     skill_dirs.append(pp)
-        home_skills = pathlib.Path.home() / ".micro_harness" / "skills"
-        if home_skills.is_dir():
-            skill_dirs.append(home_skills)
+        for home_rel in (".micro_harness/skills", ".agents/skills"):
+            home_skills = pathlib.Path.home() / home_rel
+            if home_skills.is_dir():
+                skill_dirs.append(home_skills)
 
         skill_reg = SkillRegistry(skill_dirs)
-        if skill_reg.list():
-            tools.register(
-                make_skill_tool(
-                    skill_reg,
-                    event_bus=self.event_bus,
-                    run_id=rid,
-                    agent_id=agent.id,
-                    session_id=sid,
+
+        def _ensure_skill_tool() -> None:
+            if skill_reg.list() and tools.get("skill") is None:
+                tools.register(
+                    make_skill_tool(
+                        skill_reg,
+                        event_bus=self.event_bus,
+                        run_id=rid,
+                        agent_id=agent.id,
+                        session_id=sid,
+                    )
                 )
-            )
+
+        _ensure_skill_tool()
+        if self._enable_extensions and tools.get("plugin_manage") is not None:
+            def _on_plugin_installed(rec: Any) -> None:
+                if getattr(rec, "path", ""):
+                    skill_reg.scan(rec.path)
+                    _ensure_skill_tool()
+
+            for espec in self.extensions.tools(on_install=_on_plugin_installed):
+                tools.register(espec)
         skills_catalog = format_available_skills(skill_reg.list())
 
         assembled_instructions = assemble_system_prompt(agent.instructions, set(tools._tools.keys()))
+        if self._enable_genui:
+            from .intelligent_ui_prompt import INTELLIGENT_UI_PROMPT
+
+            assembled_instructions = f"{assembled_instructions}\n\n{INTELLIGENT_UI_PROMPT}"
         auto_mem = load_auto_memory_context(storage_dir=self._storage_path, workspace_root=self._workspace_root)
-        combined_ctx = "\n\n".join(p for p in (auto_mem, skills_catalog) if p)
+        combined_ctx = "\n\n".join(p for p in (auto_mem, skills_catalog, *mcp_status) if p)
+
+        from .settings import SettingsManager
+        from .hooks import HookRegistry
+
+        settings_mgr = SettingsManager(storage_dir=self._storage_path, workspace_root=self._workspace_root)
+        pol = self.get_permission_policy(sid)
+        settings_disposers = [pol.register_writable_root(d) for d in settings_mgr.additional_directories() if pathlib.Path(d).is_dir()]
+        settings_disposers.append(settings_mgr.build_hook_registry().attach(self.plugins))
+        turn_idx = 0
+        if self._memory_manager is not None:
+            turn_idx = len([m for m in self._memory_manager.recent_session_messages(session_id=sid, limit=200) if m.role == Role.USER])
+        fh_hooks = HookRegistry()
+        fh_hooks.pre_tool_use(self._file_history.make_pre_hook(sid, turn_idx, self._workspace_root))
+        settings_disposers.append(fh_hooks.attach(self.plugins, priority=15))
 
         ctx = ExecutionContext(
             run_id=rid,
@@ -749,7 +803,7 @@ class Runtime:
             plugins=self.plugins,
             memory=scoped_memory,
             spill=self.spill,
-            permission_policy=self.get_permission_policy(sid),
+            permission_policy=pol,
             time_context=self._time_context,
             client_time_zone=client_time_zone,
             agent_instructions=self._agent_instructions,
@@ -767,7 +821,7 @@ class Runtime:
         # Hydrate recent L1 turns if session already has history
         is_first_turn = True
         if scoped_memory is not None:
-            recent_msgs = scoped_memory.recent_session_messages(limit=32)
+            recent_msgs = scoped_memory.recent_session_messages(limit=400)
             is_first_turn = len(recent_msgs) == 0
             for msg in recent_msgs:
                 ctx.add_message(msg)
@@ -780,14 +834,17 @@ class Runtime:
                 self._memory_manager.set_session_summary(session_id=sid, summary=title)
             await ctx.emit("session.title", {"title": title}, durable=True)
 
-        if self._enable_coding_tools and not continue_run and self._workspace_root is not None:
-            from .repo_pulse import build_repo_pulse
-
-            pulse = build_repo_pulse(self._workspace_root)
-            if pulse:
-                ctx.variables["_repo_pulse"] = pulse
         if combined_ctx:
             ctx.variables["_auto_memory"] = combined_ctx
+        from ..providers.transports import supported_efforts_for_model
+
+        _eff = supported_efforts_for_model(str(agent.model))
+        ctx.variables["_thinking_depth"] = getattr(self, "_thinking_depths", {}).get(
+            sid, "high" if "max" in _eff else "medium"
+        )
+        ctx.variables["_deferred_tools"] = sorted(
+            s.name for s in tools._tools.values() if s.defer_loading and s.name not in tools._activated_deferred
+        )
 
         user_images: list[str] = []
         mirage_blocks: list[str] = []
@@ -817,14 +874,17 @@ class Runtime:
             if scoped_memory is not None:
                 scoped_memory.append_session_message(user_msg)
 
-        if self._enable_coding_tools and not continue_run and self._workspace_root is not None:
-            from .repo_pulse import build_repo_pulse
-
-            pulse = build_repo_pulse(self._workspace_root)
-            if pulse:
-                ctx.variables["_repo_pulse"] = pulse
         if combined_ctx:
             ctx.variables["_auto_memory"] = combined_ctx
+        from ..providers.transports import supported_efforts_for_model
+
+        _eff = supported_efforts_for_model(str(agent.model))
+        ctx.variables["_thinking_depth"] = getattr(self, "_thinking_depths", {}).get(
+            sid, "high" if "max" in _eff else "medium"
+        )
+        ctx.variables["_deferred_tools"] = sorted(
+            s.name for s in tools._tools.values() if s.defer_loading and s.name not in tools._activated_deferred
+        )
 
         await ctx.emit(
             "run.start",
@@ -834,13 +894,6 @@ class Runtime:
 
         try:
             result = await arch.execute(ctx)
-            if scoped_memory is not None and result.status == RunStatus.COMPLETED:
-                scoped_memory.record_episode(
-                    kind="task_completed",
-                    summary=prompt[:240],
-                    outcome=result.output[:500],
-                    run_id=rid,
-                )
             await ctx.emit(
                 "run.end",
                 {
@@ -878,6 +931,16 @@ class Runtime:
                 error=str(exc),
             )
         finally:
+            for disp in settings_disposers:
+                try:
+                    disp()
+                except Exception:
+                    pass
+            if mcp_close is not None:
+                try:
+                    await mcp_close()
+                except Exception:
+                    pass
             self._active_cancels.pop(rid, None)
             if self._active_session_runs.get(sid) == rid:
                 self._active_session_runs.pop(sid, None)

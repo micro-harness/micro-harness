@@ -9,6 +9,7 @@ from __future__ import annotations
 import asyncio
 from collections import deque
 from dataclasses import dataclass, field
+import pathlib
 import time
 from typing import Any
 
@@ -20,6 +21,65 @@ from .types import Budget, Message, Role, StreamEvent, Usage
 def estimate_tokens(text: str) -> int:
     """Fast O(1) heuristic (~4 chars/token) to avoid tokenizer startup bloat."""
     return (len(text) + 3) // 4
+
+
+_GIT_STATUS_CACHE: dict[str, tuple[float, str]] = {}
+_MAX_STATUS_CHARS = 2000
+
+
+def get_git_status(workspace_root: pathlib.Path | str | None, *, ttl_s: float = 300.0) -> str:
+    """Memoized git status snapshot (branch, main branch, user, short status, recent commits)."""
+    if workspace_root is None:
+        return ""
+    ws = pathlib.Path(workspace_root).resolve()
+    if not (ws / ".git").exists():
+        return ""
+    key = str(ws)
+    now = time.monotonic()
+    cached = _GIT_STATUS_CACHE.get(key)
+    if cached is not None and (now - cached[0]) < ttl_s:
+        return cached[1]
+    import subprocess
+
+    def _run_git(*args: str) -> str:
+        try:
+            proc = subprocess.run(
+                ["git", "--no-optional-locks", *args],
+                cwd=key,
+                capture_output=True,
+                text=True,
+                timeout=3.0,
+                errors="replace",
+            )
+            return proc.stdout.strip() if proc.returncode == 0 else ""
+        except Exception:
+            return ""
+
+    branch = _run_git("rev-parse", "--abbrev-ref", "HEAD")
+    main_ref = _run_git("symbolic-ref", "refs/remotes/origin/HEAD")
+    main_branch = main_ref.rsplit("/", 1)[-1] if main_ref else "main"
+    user_name = _run_git("config", "user.name")
+    status = _run_git("status", "--short")
+    log = _run_git("log", "--oneline", "-n", "5")
+    if len(status) > _MAX_STATUS_CHARS:
+        status = (
+            status[:_MAX_STATUS_CHARS]
+            + '\n... (truncated because it exceeds 2k characters. If you need more information, run "git status" using run_shell)'
+        )
+    parts: list[str] = [
+        "This is the git status at the start of the conversation. Note that this status is a snapshot in time, and will not update during the conversation."
+    ]
+    if branch:
+        parts.append(f"Current branch: {branch}")
+    parts.append(f"Main branch (you will usually use this for PRs): {main_branch}")
+    if user_name:
+        parts.append(f"Git user: {user_name}")
+    parts.append(f"Status:\n{status or '(clean)'}")
+    if log:
+        parts.append(f"Recent commits:\n{log}")
+    rendered = "\n\n".join(parts)
+    _GIT_STATUS_CACHE[key] = (now, rendered)
+    return rendered
 
 
 @dataclass(slots=True)
@@ -74,29 +134,53 @@ class ExecutionContext:
         self.messages.append(msg)
 
     def build_runtime_context_sections(self, recalled_context: str = "") -> list[dict[str, str]]:
-        """Build ordered `evan` `runtime-context` snapshot sections."""
+        """Build ordered Step-1 environment, gitStatus, currentDate, permissions, skills, and budget sections."""
+        from datetime import date
         import os
+        import platform
         import sys
 
         sections: list[dict[str, str]] = []
-        if os.name == "nt":
-            env_note = (
-                f"OS: Windows ({sys.platform}), Shell: PowerShell 5.1 "
-                "(do not use bash syntax like $(date) or &&; prefer run_python_batch or curl.exe over bare curl)."
-            )
-        else:
-            env_note = f"OS: {sys.platform}, Shell: sh/bash"
-        sections.append({"name": "environment", "text": env_note})
+        env_lines: list[str] = ["# Environment", "You have been invoked in the following environment:"]
         if self.workspace_root is not None:
-            sections.append({"name": "working_directory", "text": f"Working directory: {self.workspace_root}"})
+            ws = pathlib.Path(self.workspace_root)
+            is_git = "true" if (ws / ".git").exists() else "false"
+            env_lines.append(f" - Primary working directory: {ws}")
+            env_lines.append(f" - Is a git repository: {is_git}")
+        env_lines.append(f" - Platform: {sys.platform}")
+        if os.name == "nt":
+            from ..tools.shell import find_git_bash
+
+            if find_git_bash():
+                env_lines.append(" - Shell: bash")
+            else:
+                env_lines.append(" - Shell: powershell")
+        env_lines.append(f" - OS Version: {platform.system()} {platform.release()}")
+        sections.append({"name": "env", "text": "\n".join(env_lines)})
+        if self.active_model_spec:
+            sections.append({"name": "active_model", "text": f"You are powered by the model {self.active_model_spec}."})
+        deferred = self.variables.get("_deferred_tools")
+        if deferred:
+            dlist = "\n".join(deferred)
+            sections.append(
+                {
+                    "name": "deferred_tools",
+                    "text": (
+                        "The following deferred tools are now available via tool_search. "
+                        'Their schemas are NOT loaded — calling them directly will fail. Use tool_search with query "select:<name>[,<name>...]" to load tool schemas before calling them:\n'
+                        + dlist
+                    ),
+                }
+            )
+        sections.append({"name": "current_date", "text": f"Today's date is {date.today().isoformat()}."})
         if self.permission_policy is not None:
             sections.append({"name": "permission_policy", "text": self.permission_policy.context_note()})
         if recalled_context:
-            sections.append({"name": "runtime_memory_and_skills", "text": recalled_context})
+            sections.append({"name": "skills", "text": recalled_context})
         return sections
 
     def build_model_messages(self, recalled_context: str = "") -> list[Message]:
-        """Keep Role.SYSTEM static for KV-cache stability; emit `evan` `<system-reminder>` runtime-context snapshot."""
+        """Keep Role.SYSTEM static for KV-cache stability; emit `<system-reminder>` runtime-context snapshot."""
         out: list[Message] = []
         if self.instructions:
             out.append(Message(role=Role.SYSTEM, content=self.instructions))
