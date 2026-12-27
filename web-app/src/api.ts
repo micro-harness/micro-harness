@@ -13,6 +13,7 @@ export interface SettingsData {
   mirage_enabled: boolean;
   time_context: boolean;
   genui_enabled?: boolean;
+  recaps_enabled?: boolean;
   permission_mode?: string;
   workspace_root?: string;
 }
@@ -393,8 +394,15 @@ export class HarnessApi {
     return res.json();
   }
   reload(force = true) { return this.post<{ ok: boolean; reloaded: string[] }>('/reload', { force }); }
-  requestRecap(sessionId: string) {
-    return this.post<{ ok: boolean; recap: string | null }>(`/sessions/${encodeURIComponent(sessionId)}/recap`, {});
+  async requestRecap(sessionId: string, opts?: { force?: boolean; signal?: AbortSignal }) {
+    const res = await fetch(`${this.baseUrl}/sessions/${encodeURIComponent(sessionId)}/recap`, {
+      method: 'POST',
+      headers: this.headers({ 'Content-Type': 'application/json' }),
+      body: JSON.stringify(opts?.force ? { force: true } : {}),
+      signal: opts?.signal,
+    });
+    if (!res.ok) throw new Error(`POST /recap failed (${res.status})`);
+    return res.json() as Promise<{ ok: boolean; recap: string | null; disabled?: boolean }>;
   }
   cancelRun(runId: string) { return this.post(`/runs/${encodeURIComponent(runId)}/cancel`, {}); }
   answerQuestion(

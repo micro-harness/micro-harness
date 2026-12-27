@@ -74,14 +74,32 @@ async def handle_session_routes(
         if not sid:
             await server._send_json(writer, "400 Bad Request", {"error": "session_id is required"})
             return True
+        payload = json.loads(body.decode("utf-8")) if body else {}
+        force_recap = bool(payload.get("force", False))
+        if not force_recap and not getattr(server, "recaps_enabled", True):
+            await server._send_json(writer, "200 OK", {"ok": True, "recap": None, "disabled": True})
+            return True
         msgs = server.runtime.memory.recent_session_messages(session_id=sid, limit=30) if server.runtime.memory is not None else []
-        from ...core.recap import generate_away_summary
+        from ...services.recap import generate_away_summary
+        from ...services.session_memory import session_memory_path
+
+        mem_text: str | None = None
+        storage_path = getattr(server.runtime, "_storage_path", None)
+        if storage_path is not None:
+            sm_file = session_memory_path(storage_path, sid)
+            if sm_file.is_file():
+                try:
+                    raw_mem = sm_file.read_text(encoding="utf-8").strip()
+                    if raw_mem:
+                        mem_text = raw_mem[:6000]
+                except OSError:
+                    pass
 
         model_spec = server.runtime.get_active_model_override(sid) or (
             server.default_agent.model if server.default_agent is not None else "mock:default"
         )
         provider = server.runtime._resolve_provider(model_spec)
-        text = await generate_away_summary(provider, msgs)
+        text = await generate_away_summary(provider, msgs, memory=mem_text)
         if text:
             await server.runtime.event_bus.emit(
                 StreamEvent(

@@ -78,6 +78,7 @@ class SSEServer:
         default_agent: Agent | None = None,
         web_dist: str | pathlib.Path | None = None,
         restart_argv: list[str] | None = None,
+        recaps_enabled: bool = True,
     ) -> None:
         self.runtime = runtime
         self.host = host
@@ -85,6 +86,7 @@ class SSEServer:
         self.default_agent = default_agent
         self.web_dist = resolve_web_dist_dir(web_dist)
         self.restart_argv = list(restart_argv) if restart_argv else None
+        self.recaps_enabled = bool(recaps_enabled)
         self._server: asyncio.AbstractServer | None = None
         self._live_models_cache: dict[str, tuple[float, list[str]]] = {}
 
@@ -129,6 +131,7 @@ class SSEServer:
                 "mirage_enabled": bool(self.runtime.mirage.enabled),
                 "time_context": self.runtime._time_context is not None,
                 "genui_enabled": bool(self.runtime._enable_genui),
+                "recaps_enabled": bool(self.recaps_enabled),
                 "workspace_root": str(self.runtime._workspace_root),
             }
             (storage / "ui_settings.json").write_text(json.dumps(data, indent=2), encoding="utf-8")
@@ -420,6 +423,7 @@ class SSEServer:
                         "mirage_enabled": self.runtime.mirage.enabled,
                         "time_context": self.runtime._time_context is not None,
                         "genui_enabled": bool(self.runtime._enable_genui),
+                        "recaps_enabled": bool(self.recaps_enabled),
                         "permission_mode": str(self.runtime._default_permission_mode),
                         "workspace_root": str(self.runtime._workspace_root),
                     },
@@ -432,6 +436,8 @@ class SSEServer:
                     self.runtime.set_mirage_enabled(bool(payload["mirage_enabled"]))
                 if "genui_enabled" in payload:
                     self.runtime.set_genui_enabled(bool(payload["genui_enabled"]))
+                if "recaps_enabled" in payload:
+                    self.recaps_enabled = bool(payload["recaps_enabled"])
                 if "time_context" in payload:
                     want_tc = bool(payload["time_context"])
                     if want_tc and self.runtime._time_context is None:
@@ -470,6 +476,7 @@ class SSEServer:
                         "mirage_enabled": self.runtime.mirage.enabled,
                         "time_context": self.runtime._time_context is not None,
                         "genui_enabled": bool(self.runtime._enable_genui),
+                        "recaps_enabled": bool(self.recaps_enabled),
                     },
                 )
                 return

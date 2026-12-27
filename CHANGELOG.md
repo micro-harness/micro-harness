@@ -2,6 +2,14 @@
 
 All notable changes to **ZeroHarness** (`zeroharness`) by **TrixSec** are documented in this file.
 
+## [0.4.4] - 2026-12-27
+
+### Fixed
+- **Grounded away recaps (`recap.py`, `sessions.py`, `App.tsx`, `MessageItem.tsx`)**:
+  - Added strict anti-hallucination system grounding (`temperature=0.0`), explicit greeting fallback (`No task is underway yet. Tell me what you'd like help with next.`), skipped unanswered/errored turns, stripped echoed `※ recap:` prefixes, and preserved compact `[tools: ...]` digests plus persisted `session_memory/<sid>.md` context.
+  - Matched 5-minute blur/away trigger with automatic abort on refocus and `hasSummarySinceLastUserTurn` deduplication.
+  - Rendered recaps as a dedicated dimmed italic `※ recap:` strip with clickable `(turn off recaps in /config)` link, persisted `recaps_enabled` toggle in Settings, and `/config` + `/recap` slash command handlers.
+
 ## [0.4.3] - 2026-12-27
 
 ### Added

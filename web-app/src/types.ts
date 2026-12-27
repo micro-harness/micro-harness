@@ -45,7 +45,7 @@ export interface WorkingStep {
 
 export interface ChatEntry {
   id: string;
-  kind: 'user' | 'assistant' | 'working' | 'flowgraph' | 'question' | 'error';
+  kind: 'user' | 'assistant' | 'working' | 'flowgraph' | 'question' | 'error' | 'recap';
   text?: string;
   spec?: FlowGraphSpec;
   steps?: WorkingStep[];

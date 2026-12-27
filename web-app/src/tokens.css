@@ -2749,6 +2749,51 @@ textarea:focus, textarea:focus-visible {
   font-size: 11px;
 }
 
+/* Away session recap row (exact Claude Code ※ recap: style) */
+.msg-recap {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  margin: 10px 0 6px;
+  padding: 2px 0;
+  font-family: var(--font-mono);
+  font-size: 13px;
+  line-height: 1.55;
+  color: #8e8e98;
+}
+.msg-recap-mark {
+  flex-shrink: 0;
+  color: #8e8e98;
+  font-size: 13px;
+}
+.msg-recap-body {
+  min-width: 0;
+}
+.msg-recap-label {
+  color: #d4d4d8;
+  font-weight: 600;
+  font-style: normal;
+}
+.msg-recap-text {
+  font-style: italic;
+  color: #9ca3af;
+}
+.msg-recap-cfg {
+  background: transparent;
+  border: none;
+  padding: 0;
+  margin: 0;
+  font: inherit;
+  font-style: italic;
+  color: #71717a;
+  cursor: pointer;
+  transition: color 0.15s ease;
+}
+.msg-recap-cfg:hover {
+  color: #d4d4d8;
+  text-decoration: underline;
+}
+
 /* Header update available pill */
 .update-pill {
   display: inline-flex;

@@ -264,6 +264,7 @@ export function MessageItem({
   onRetry,
   onAnswerQuestion,
   onSendFollowup,
+  onOpenSettings,
 }: {
   entry: ChatEntry;
   userTurnIndex?: number;
@@ -273,6 +274,7 @@ export function MessageItem({
   onRetry?: (userTurnIndex: number) => void;
   onAnswerQuestion?: (entryId: string, answer: string) => void;
   onSendFollowup?: (msg: string) => void;
+  onOpenSettings?: () => void;
 }) {
   if (entry.kind === 'user') {
     const timeLabel = formatMsgTime(entry.timestamp);
@@ -335,6 +337,28 @@ export function MessageItem({
     );
   }
   if (entry.kind === 'error') return <div className="msg-error">Error: {entry.text}</div>;
+  if (entry.kind === 'recap') {
+    const cleanText = (entry.text ?? '').replace(/^(?:※\s*)?recap:\s*/i, '').trim();
+    return (
+      <div className="msg-recap">
+        <span className="msg-recap-mark" aria-hidden="true">※</span>
+        <span className="msg-recap-body">
+          <strong className="msg-recap-label">recap:</strong>{' '}
+          <em className="msg-recap-text">
+            {cleanText}{' '}
+            <button
+              type="button"
+              className="msg-recap-cfg"
+              onClick={onOpenSettings}
+              title="Toggle session recaps in Settings"
+            >
+              (turn off recaps in /config)
+            </button>
+          </em>
+        </span>
+      </div>
+    );
+  }
 
   const timeLabel = formatMsgTime(entry.timestamp);
   return (

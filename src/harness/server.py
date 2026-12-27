@@ -154,6 +154,7 @@ async def _serve(args: argparse.Namespace) -> int:
     genui_enabled = bool(saved.get("genui_enabled", False))
     mirage_enabled = bool(args.mirage or saved.get("mirage_enabled", False))
     time_context = bool(saved.get("time_context", False))
+    recaps_enabled = bool(saved.get("recaps_enabled", True))
 
     rt = Runtime(
         storage=args.storage,
@@ -211,6 +212,7 @@ async def _serve(args: argparse.Namespace) -> int:
         default_agent=agent,
         web_dist=web_dist,
         restart_argv=restart_argv,
+        recaps_enabled=recaps_enabled,
     )
     host, port = await srv.start()
     await rt.automations.start(rt, agent=agent)

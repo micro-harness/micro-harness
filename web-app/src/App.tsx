@@ -62,6 +62,7 @@ export function App() {
   const [supportedEfforts, setSupportedEfforts] = useState<string[]>(['off', 'low', 'medium', 'high']);
   const [defaultEffort, setDefaultEffort] = useState('medium');
   const [genuiEnabled, setGenuiEnabled] = useState(false);
+  const [recapsEnabled, setRecapsEnabled] = useState(true);
   const [workspaceRoot, setWorkspaceRoot] = useState('');
   const [canContinue, setCanContinue] = useState(false);
   const [draftOverride, setDraftOverride] = useState<string | undefined>(undefined);
@@ -125,6 +126,7 @@ export function App() {
       }
       if (s.permission_mode) setPermissionMode(s.permission_mode);
       setGenuiEnabled(Boolean(s.genui_enabled ?? h.genui_enabled));
+      if (typeof s.recaps_enabled === 'boolean') setRecapsEnabled(s.recaps_enabled);
       if (s.workspace_root || h.workspace_root) setWorkspaceRoot(String(s.workspace_root || h.workspace_root));
       setSessions(sess.sessions || []);
     } catch {
@@ -253,58 +255,113 @@ export function App() {
     return () => { es.close(); };
   }, [sessionId]);
 
-  // Idle session recap (※ recap:) — fires after 90s idle or on tab return after >=60s away
-  const recapSentForCountRef = useRef<number>(0);
+  // Away session recap (※ recap:) — exact Claude Code useAwaySummary.ts semantics:
+  // Fires only after the window/tab is blurred/hidden for 5 minutes, aborts immediately on refocus,
+  // and never repeats without a new user turn.
+  const entriesRef = useRef(entries);
+  entriesRef.current = entries;
+  const streamingRef = useRef(streaming);
+  streamingRef.current = streaming;
+  const recapPendingRef = useRef(false);
+  const recapTriggerRef = useRef<(() => Promise<void>) | null>(null);
+
   useEffect(() => {
-    if (streaming || entries.length === 0) return;
-    if (recapSentForCountRef.current === entries.length) return;
-    const last = entries[entries.length - 1];
-    if (last?.text?.startsWith('※ recap:')) return;
-
+    if (!recapsEnabled) return;
+    const BLUR_DELAY_MS = 5 * 60_000;
     let timer: number | null = null;
-    let hiddenAt = 0;
+    let abortCtrl: AbortController | null = null;
 
-    const triggerRecap = () => {
-      if (recapSentForCountRef.current === entries.length) return;
-      recapSentForCountRef.current = entries.length;
-      void api.requestRecap(sessionId).then((res) => {
-        if (res?.recap) {
-          setEntries((prev) => [
-            ...prev,
-            { id: nextId('recap'), kind: 'assistant', text: `※ recap: ${res.recap}`, timestamp: Date.now() },
-          ]);
-        }
-      }).catch(() => {});
+    const hasSummarySinceLastUserTurn = (list: ChatEntry[]): boolean => {
+      for (let i = list.length - 1; i >= 0; i--) {
+        const m = list[i];
+        if (m.kind === 'user') return false;
+        if (m.kind === 'recap') return true;
+      }
+      return false;
     };
 
-    const arm = () => {
-      if (timer !== null) window.clearTimeout(timer);
-      timer = window.setTimeout(() => {
+    const hasCompletedAssistantTurn = (list: ChatEntry[]): boolean =>
+      list.some((m) => m.kind === 'assistant' && Boolean((m.text || '').trim()));
+
+    const isAway = () => document.hidden || !document.hasFocus();
+
+    const clearTimer = () => {
+      if (timer !== null) {
+        window.clearTimeout(timer);
         timer = null;
-        triggerRecap();
-      }, 90_000);
-    };
-    const onKey = (e: KeyboardEvent) => {
-      const tag = (e.target as HTMLElement | null)?.tagName;
-      if (tag === 'TEXTAREA' || tag === 'INPUT') arm();
-    };
-    const onVis = () => {
-      if (document.hidden) {
-        hiddenAt = Date.now();
-      } else if (hiddenAt > 0 && Date.now() - hiddenAt >= 60_000) {
-        hiddenAt = 0;
-        triggerRecap();
       }
     };
-    arm();
-    window.addEventListener('keydown', onKey, { passive: true });
-    document.addEventListener('visibilitychange', onVis);
-    return () => {
-      if (timer !== null) window.clearTimeout(timer);
-      window.removeEventListener('keydown', onKey);
-      document.removeEventListener('visibilitychange', onVis);
+
+    const abortInFlight = () => {
+      abortCtrl?.abort();
+      abortCtrl = null;
     };
-  }, [api, sessionId, streaming, entries]);
+
+    const generate = async () => {
+      recapPendingRef.current = false;
+      const cur = entriesRef.current;
+      if (cur.length === 0 || !hasCompletedAssistantTurn(cur) || hasSummarySinceLastUserTurn(cur)) return;
+      abortInFlight();
+      const ctrl = new AbortController();
+      abortCtrl = ctrl;
+      try {
+        const res = await api.requestRecap(sessionId, { signal: ctrl.signal });
+        if (ctrl.signal.aborted || !res?.recap) return;
+        setEntries((prev) => {
+          if (hasSummarySinceLastUserTurn(prev)) return prev;
+          return [...prev, { id: nextId('recap'), kind: 'recap', text: res.recap || '' }];
+        });
+      } catch {
+        // aborted or offline — ignore silently
+      }
+    };
+
+    const onBlurTimerFire = () => {
+      timer = null;
+      if (streamingRef.current) {
+        recapPendingRef.current = true;
+        return;
+      }
+      void generate();
+    };
+
+    const onFocusChange = () => {
+      if (isAway()) {
+        clearTimer();
+        timer = window.setTimeout(onBlurTimerFire, BLUR_DELAY_MS);
+      } else {
+        clearTimer();
+        abortInFlight();
+        recapPendingRef.current = false;
+      }
+    };
+
+    recapTriggerRef.current = generate;
+    window.addEventListener('blur', onFocusChange);
+    window.addEventListener('focus', onFocusChange);
+    document.addEventListener('visibilitychange', onFocusChange);
+    if (isAway()) onFocusChange();
+
+    return () => {
+      clearTimer();
+      abortInFlight();
+      recapTriggerRef.current = null;
+      window.removeEventListener('blur', onFocusChange);
+      window.removeEventListener('focus', onFocusChange);
+      document.removeEventListener('visibilitychange', onFocusChange);
+    };
+  }, [api, sessionId, recapsEnabled]);
+
+  // If the 5-min away timer fired mid-turn, generate right when the turn finishes (if still away)
+  useEffect(() => {
+    if (streaming) return;
+    if (!recapPendingRef.current) return;
+    if (!document.hidden && document.hasFocus()) {
+      recapPendingRef.current = false;
+      return;
+    }
+    void recapTriggerRef.current?.();
+  }, [streaming]);
 
   const handleTranscriptScroll = () => {
     const el = transcriptRef.current;
@@ -832,6 +889,10 @@ export function App() {
             if (usage.input_tokens) setContextTokens(Number(usage.input_tokens));
             const cached = Number(usage.cached_tokens || usage.cache_read_input_tokens || 0);
             if (cached > 0) setCachedTokens(cached);
+          } else if (ev.type === 'system.recap') {
+            flushWorking();
+            const recapText = String(d.recap || '').trim();
+            if (recapText) next.push({ id: nextId('recap'), kind: 'recap', text: recapText });
           } else if (ev.type === 'run.end') {
             flushWorking();
             const out = String(d.output || '').trim();
@@ -968,6 +1029,7 @@ export function App() {
                           void sendPrompt(ans, []);
                         }}
                         onSendFollowup={(msg) => void sendPrompt(msg, [])}
+                        onOpenSettings={() => setModal('settings')}
                       />
                     );
                   });
@@ -1083,6 +1145,19 @@ export function App() {
                 }
               }
               else if (cmd === '/automation') setModal('automations');
+              else if (cmd === '/config') setModal('settings');
+              else if (cmd === '/recap') {
+                try {
+                  const r = await api.requestRecap(sessionId, { force: true });
+                  if (r?.recap) {
+                    setEntries((prev) => [...prev, { id: nextId('recap'), kind: 'recap', text: r.recap || '' }]);
+                  } else {
+                    pushToast('No completed turn to recap yet', 'info');
+                  }
+                } catch (e) {
+                  pushToast(String(e), 'err');
+                }
+              }
               else if (cmd === '/new') startNewSession();
               else if (cmd === '/clear') setEntries([]);
               else if (cmd === '/reload') {

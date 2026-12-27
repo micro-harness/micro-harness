@@ -132,6 +132,15 @@ export function SettingsModal({
                 }}>{settings.time_context ? 'ON' : 'OFF'}</button>
               </div>
               <div className="setting-row">
+                <div><div className="label">Session Recaps</div><div className="desc">Show a brief away recap (※ recap:) after stepping away for 5 minutes</div></div>
+                <button className={`pill-btn${(settings.recaps_enabled ?? true) ? ' green' : ''}`} onClick={async () => {
+                  const next = !(settings.recaps_enabled ?? true);
+                  const s = await api.updateSettings({ recaps_enabled: next });
+                  setSettings(s); await onSettingsChanged();
+                  onToast(`Session recaps ${(s.recaps_enabled ?? next) ? 'ON' : 'OFF'}`, 'ok');
+                }}>{(settings.recaps_enabled ?? true) ? 'ON' : 'OFF'}</button>
+              </div>
+              <div className="setting-row">
                 <div><div className="label">Hot Reload</div><div className="desc">Reload SOUL.md, personality.yaml, modules &amp; hot plugins live</div></div>
                 <button className="pill-btn accent" onClick={async () => {
                   try {

@@ -323,4 +323,41 @@ async def test_update_status_route_and_semver(tmp_path, monkeypatch) -> None:
         rt.close()
 
 
+@pytest.mark.asyncio
+async def test_grounded_away_summary_recap() -> None:
+    from harness.core.types import Message, Role, ToolCall
+    from harness.providers.base import ModelChunk
+    from harness.services.recap import NO_TASK_RECAP, generate_away_summary
+
+    captured: list[list[Message]] = []
+
+    class CaptureModel:
+        async def stream(self, messages, *, tools=None, max_tokens=None, temperature=None, reasoning_effort=None):
+            captured.append(list(messages))
+            yield ModelChunk(delta=f"※ recap: {NO_TASK_RECAP}", finish_reason="stop")
+
+    model = CaptureModel()
+
+    # 1) Unanswered user turn (e.g. after 401 error) must return None without calling LLM
+    res_unanswered = await generate_away_summary(model, [Message(role=Role.USER, content="hi")])
+    assert res_unanswered is None and len(captured) == 0
+
+    # 2) Completed turn passes anti-hallucination system prompt, tool digest, session memory, and strips echoed prefix
+    msgs = [
+        Message(role=Role.USER, content="fix server.py"),
+        Message(
+            role=Role.ASSISTANT,
+            content="Checking server.py",
+            tool_calls=[ToolCall(id="c1", name="read_file", arguments={"path": "src/server.py"})],
+        ),
+    ]
+    res = await generate_away_summary(model, msgs, memory="# Current State\nFixing CORS in server.py")
+    assert res == NO_TASK_RECAP
+    assert len(captured) == 1
+    sent = captured[0]
+    assert sent[0].role == Role.SYSTEM and "NEVER invent" in sent[0].content
+    assert any("[tools: read_file(src/server.py)]" in (m.content or "") for m in sent)
+    assert "Fixing CORS in server.py" in sent[-1].content
+
+
 
