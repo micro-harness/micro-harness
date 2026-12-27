@@ -106,7 +106,13 @@ class SSEServer:
 
     def _resolve_env_path(self) -> pathlib.Path:
         ws = getattr(self.runtime, "_workspace_root", None) or pathlib.Path.cwd()
-        return pathlib.Path(ws) / ".env"
+        ws_env = pathlib.Path(ws) / ".env"
+        if ws_env.is_file():
+            return ws_env
+        storage = getattr(self.runtime, "_storage_path", None)
+        if storage is not None:
+            return pathlib.Path(storage) / ".env"
+        return pathlib.Path.home() / ".zeroharness" / ".env"
 
     def _persist_settings(self) -> None:
         storage = getattr(self.runtime, "_storage_path", None)

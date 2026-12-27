@@ -70,6 +70,7 @@ export function App() {
   const [showSidebar, setShowSidebar] = useState(true);
   const [rightPanel, setRightPanel] = useState<null | 'browser' | 'files'>(null);
   const [showProvidersPage, setShowProvidersPage] = useState(false);
+  const [hasConfiguredProvider, setHasConfiguredProvider] = useState(true);
   const [browserState, setBrowserState] = useState<BrowserState | null>(null);
   const [modal, setModal] = useState<ModalView>(null);
   const [toasts, setToasts] = useState<ToastItem[]>([]);
@@ -96,11 +97,15 @@ export function App() {
 
   const refreshMeta = useCallback(async () => {
     try {
-      const [h, s, sess] = await Promise.all([
+      const [h, s, sess, provs] = await Promise.all([
         api.health(),
         api.settings(),
         api.sessions(),
+        api.providers('').catch(() => null),
       ]);
+      if (provs && Array.isArray(provs.configured)) {
+        setHasConfiguredProvider(provs.configured.length > 0);
+      }
       setStatus(h.ok ? 'online' : 'offline');
       setModelId(s.model_id || h.model_id || '');
       setProvider(s.provider || h.provider || '');
@@ -872,6 +877,15 @@ export function App() {
                 <div className="welcome-hero">
                   <h1>zero<span>harness</span></h1>
                   <p>Type <code>/</code> for commands</p>
+                  {!hasConfiguredProvider && (
+                    <button
+                      type="button"
+                      className="welcome-connect-btn"
+                      onClick={() => setShowProvidersPage(true)}
+                    >
+                      Connect a provider to start →
+                    </button>
+                  )}
                 </div>
               ) : (
                 (() => {

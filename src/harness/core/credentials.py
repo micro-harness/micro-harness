@@ -8,7 +8,7 @@ Precedence (first non-empty wins):
 1. Explicit caller override (`explicit`)
 2. Process environment (`os.environ`)
 3. Project `.env` (`cwd/.env`)
-4. User home `.env` (`~/.micro-harness/.env`)
+4. User home `.env` (`~/.zeroharness/.env`, with fallback to `~/.micro-harness/.env`)
 
 Never mutates `os.environ` and never logs secret values.
 """
@@ -61,11 +61,16 @@ def resolve_credential(
         if val:
             return val
 
-    home_dir = user_home or (pathlib.Path.home() / ".micro-harness")
-    user_env = _read_dotenv(home_dir / ".env")
-    for name in names:
-        val = user_env.get(name)
-        if val:
-            return val
+    home_candidates = (
+        (user_home,)
+        if user_home is not None
+        else (pathlib.Path.home() / ".zeroharness", pathlib.Path.home() / ".micro-harness")
+    )
+    for home_dir in home_candidates:
+        user_env = _read_dotenv(home_dir / ".env")
+        for name in names:
+            val = user_env.get(name)
+            if val:
+                return val
 
     return None

@@ -2,6 +2,16 @@
 
 All notable changes to **ZeroHarness** (`zeroharness`) by **TrixSec** are documented in this file.
 
+## [0.4.2] - 2026-12-27
+
+### Added
+- **Global persistent storage (`~/.zeroharness/`)**: Default `--storage` and `.env` credential resolution now persist OAuth logins, saved API keys, settings, and sessions globally across any working directory.
+- **Smart default model auto-selection**: Automatically picks a ready model from any connected OAuth or configured cloud provider on startup.
+- **First-run Web UI onboarding CTA**: Displays a `"Connect a provider to start ->"` action on the empty Welcome screen when no providers are configured yet.
+
+### Fixed
+- **Actionable missing-key errors**: Cloud transports now fail immediately before hitting the network with a clear prompt to open **Providers** instead of returning a raw `HTTP Error 401: Unauthorized`.
+
 ## [0.4.1] - 2026-12-27
 
 ### Fixed

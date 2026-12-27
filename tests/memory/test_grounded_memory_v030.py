@@ -17,8 +17,8 @@ from harness.tools.memory_tools import (
 )
 
 
-def test_version_is_0_4_1() -> None:
-    assert __version__ == "0.4.1"
+def test_version_is_0_4_2() -> None:
+    assert __version__ == "0.4.2"
 
 
 def test_typed_memory_write_and_validation(tmp_path: pathlib.Path) -> None:

@@ -31,10 +31,50 @@ from .streaming.routes.static import resolve_web_dist_dir
 from .streaming.server import SSEServer
 
 
+def _default_storage_dir() -> str:
+    return str(pathlib.Path.home() / ".zeroharness")
+
+
 def _load_local_env() -> None:
-    for candidate in (pathlib.Path.cwd() / ".env", pathlib.Path(__file__).resolve().parents[2] / ".env"):
+    candidates = (
+        pathlib.Path.cwd() / ".env",
+        pathlib.Path.home() / ".zeroharness" / ".env",
+        pathlib.Path.home() / ".micro-harness" / ".env",
+        pathlib.Path(__file__).resolve().parents[2] / ".env",
+    )
+    for candidate in candidates:
         for k, v in _read_dotenv(candidate).items():
             os.environ.setdefault(k, v)
+
+
+def _auto_select_default_model(storage_path: pathlib.Path) -> str:
+    """Pick a ready-to-use model from any configured OAuth/cloud provider, falling back gracefully."""
+    from .providers.catalog import get_provider
+    from .providers.oauth import OAuthProviderManager
+
+    try:
+        oauth_mgr = OAuthProviderManager(storage_path)
+        for p in oauth_mgr.list_providers():
+            if p.get("connected") and p.get("models"):
+                return f"{p['id']}:{p['models'][0]}"
+    except Exception:
+        pass
+
+    preferred = (
+        ("nvidia", "nvidia/nemotron-3.5-super-vl-120b-a12b"),
+        ("openai", "gpt-5.2"),
+        ("anthropic", "claude-sonnet-4-6"),
+        ("google", "gemini-2.5-pro"),
+        ("openrouter", "anthropic/claude-sonnet-4.5"),
+        ("groq", "llama-3.3-70b-versatile"),
+        ("deepseek", "deepseek-chat"),
+    )
+    for pid, default_mid in preferred:
+        prof = get_provider(pid)
+        if prof is not None and prof.resolve_api_key():
+            mid = default_mid if default_mid in prof.models else (next(iter(prof.models), default_mid))
+            return f"{pid}:{mid}"
+    return "nvidia:nvidia/nemotron-3.5-super-vl-120b-a12b"
 
 
 def _pick_available_port(host: str, preferred_port: int, *, strict: bool = False, max_scan: int = 20) -> int:
@@ -79,7 +119,7 @@ def build_server_arg_parser(
     parser.add_argument("--port", type=int, default=8765)
     parser.add_argument("--strict-port", action="store_true", help="Fail instead of picking the next free port if --port is in use")
     parser.add_argument("--model", default=None)
-    parser.add_argument("--storage", default="./.zeroharness_data")
+    parser.add_argument("--storage", default=_default_storage_dir())
     parser.add_argument("--workspace", default=None)
     parser.add_argument("--permission", default="workspace-write")
     parser.add_argument("--coding-tools", action=argparse.BooleanOptionalAction, default=True)
@@ -105,7 +145,7 @@ async def _serve(args: argparse.Namespace) -> int:
         except Exception:
             saved = {}
 
-    chosen_model = args.model or str(saved.get("model") or "nvidia:nvidia/nemotron-3.5-super-vl-120b-a12b")
+    chosen_model = args.model or str(saved.get("model") or "") or _auto_select_default_model(pathlib.Path(args.storage))
     chosen_workspace = args.workspace or (
         str(saved["workspace_root"])
         if saved.get("workspace_root") and pathlib.Path(str(saved["workspace_root"])).is_dir()

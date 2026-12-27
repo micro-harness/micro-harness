@@ -2749,6 +2749,26 @@ textarea:focus, textarea:focus-visible {
   font-size: 11px;
 }
 
+/* First-run provider onboarding pill on Welcome screen */
+.welcome-connect-btn {
+  margin-top: 14px;
+  padding: 8px 16px;
+  border-radius: 999px;
+  border: 1px solid rgba(255, 255, 255, 0.22);
+  background: rgba(12, 12, 16, 0.85);
+  color: #f4f4f5;
+  font-size: 13px;
+  font-weight: 500;
+  cursor: pointer;
+  backdrop-filter: blur(8px);
+  transition: background 0.15s ease, border-color 0.15s ease, transform 0.12s ease;
+}
+.welcome-connect-btn:hover {
+  background: rgba(28, 28, 36, 0.95);
+  border-color: rgba(255, 255, 255, 0.42);
+  transform: translateY(-1px);
+}
+
 /* Suppress @openuidev/react-lang auto-mounted devtools badge/panel */
 [data-openui-devtools-auto-mount] { display: none !important; }
 

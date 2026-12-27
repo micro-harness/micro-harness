@@ -343,6 +343,25 @@ def _parse_openai_sse_line(line: str, tc_buf: dict[int, dict[str, Any]]) -> Mode
     return None
 
 
+def _is_local_endpoint(url: str) -> bool:
+    low = (url or "").lower()
+    return any(h in low for h in ("localhost", "127.0.0.1", "[::1]", "0.0.0.0"))
+
+
+def _require_api_key(profile: ProviderProfile, api_key: str | None, base_url: str) -> None:
+    if api_key:
+        return
+    if _is_local_endpoint(base_url):
+        return
+    if not profile.env and profile.transport != "openai_codex_responses":
+        return
+    env_hint = f" ({', '.join(profile.env)})" if profile.env else ""
+    raise ValueError(
+        f"No API key or login configured for '{profile.id}'{env_hint}. "
+        "Open Providers in the sidebar to add an API key or sign in with OAuth (GitHub Copilot / OpenAI ChatGPT)."
+    )
+
+
 class _BaseTransport:
     async def complete(
         self,
@@ -626,6 +645,7 @@ class OpenAICompatTransport(_BaseTransport):
     ) -> AsyncIterator[ModelChunk]:
         if not self.base_url:
             raise ValueError(f"Provider {self.profile.id!r} has no base_url configured.")
+        _require_api_key(self.profile, self.api_key, self.base_url)
         url = f"{self.base_url}/chat/completions"
         payload: dict[str, Any] = {
             "model": self.model_id,
@@ -740,6 +760,7 @@ class AnthropicMessagesTransport(_BaseTransport):
         temperature: float | None = None,
         max_tokens: int | None = None,
     ) -> AsyncIterator[ModelChunk]:
+        _require_api_key(self.profile, self.api_key, self.base_url)
         url = f"{self.base_url}/v1/messages"
         system_text, conv = self._convert(messages)
         payload: dict[str, Any] = {
@@ -832,6 +853,7 @@ class GoogleGenAITransport(_BaseTransport):
         temperature: float | None = None,
         max_tokens: int | None = None,
     ) -> AsyncIterator[ModelChunk]:
+        _require_api_key(self.profile, self.api_key, self.base_url)
         url = f"{self.base_url}/models/{self.model_id}:streamGenerateContent?alt=sse"
         if self.api_key:
             url += f"&key={self.api_key}"
@@ -1012,6 +1034,7 @@ class OpenAICodexResponsesTransport(_BaseTransport):
         max_tokens: int | None = None,
         reasoning_effort: str | None = None,
     ) -> AsyncIterator[ModelChunk]:
+        _require_api_key(self.profile, self.api_key, self.base_url)
         url = f"{self.base_url}/responses"
         payload = self._build_body(messages, tools=tools, reasoning_effort=reasoning_effort)
         pending_calls: dict[str, dict[str, str]] = {}
