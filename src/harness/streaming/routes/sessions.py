@@ -275,14 +275,25 @@ async def handle_session_routes(
         await server._send_json(writer, "200 OK", {"ok": True, "session_id": sid, "skill": item["name"]})
         return True
 
+    if (method == "POST" and path.endswith("/steer/cancel")) or (method == "DELETE" and path.endswith("/steer")):
+        sid = (
+            unquote(path[len("/sessions/") : -len("/steer/cancel")]).strip("/")
+            if path.endswith("/steer/cancel")
+            else unquote(path[len("/sessions/") : -len("/steer")]).strip("/")
+        )
+        res = server.runtime.cancel_steer(sid)
+        await server._send_json(writer, "200 OK", res)
+        return True
+
     if method == "POST" and path.endswith("/steer"):
         sid = unquote(path[len("/sessions/") : -len("/steer")]).strip("/")
         payload = json.loads(body.decode("utf-8")) if body else {}
         msg = str(payload.get("message", "")).strip()
-        if not msg:
+        force = bool(payload.get("force", True))
+        if not msg and not force:
             await server._send_json(writer, "400 Bad Request", {"error": "message is required"})
             return True
-        res = server.runtime.steer_session(sid, msg)
+        res = server.runtime.steer_session(sid, msg, force=force)
         await server._send_json(writer, "200 OK", res)
         return True
 

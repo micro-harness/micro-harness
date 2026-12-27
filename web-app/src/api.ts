@@ -192,10 +192,16 @@ export class HarnessApi {
       { name, content },
     );
   }
-  steerSession(sid: string, message: string) {
-    return this.post<{ ok: boolean; active?: boolean; session_id: string; queued: number }>(
+  steerSession(sid: string, message: string, force = false) {
+    return this.post<{ ok: boolean; active?: boolean; session_id: string; queued: number; forced?: boolean; messages?: string[] }>(
       `/sessions/${encodeURIComponent(sid)}/steer`,
-      { message },
+      { message, force },
+    );
+  }
+  cancelSteer(sid: string) {
+    return this.post<{ ok: boolean; session_id: string; cancelled: number }>(
+      `/sessions/${encodeURIComponent(sid)}/steer/cancel`,
+      {},
     );
   }
   subagents(sessionId = '') {

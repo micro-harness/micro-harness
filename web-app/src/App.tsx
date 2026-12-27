@@ -50,6 +50,7 @@ interface SessionRuntimeState {
   canContinue: boolean;
   streaming: boolean;
   streamStartedAt: number | null;
+  queuedSteers: string[];
   pendingQuestion: PendingQuestionState | null;
   runId: string;
   abortCtrl: AbortController | null;
@@ -67,6 +68,7 @@ function createEmptySessionState(): SessionRuntimeState {
     canContinue: false,
     streaming: false,
     streamStartedAt: null,
+    queuedSteers: [],
     pendingQuestion: null,
     runId: '',
     abortCtrl: null,
@@ -102,6 +104,7 @@ export function App() {
   const [draftOverride, setDraftOverride] = useState<string | undefined>(undefined);
   const [streaming, setStreaming] = useState(false);
   const [streamStartedAt, setStreamStartedAt] = useState<number | null>(null);
+  const [queuedSteers, setQueuedSteers] = useState<string[]>([]);
   const [status, setStatus] = useState<'online' | 'streaming' | 'offline'>('online');
   const [showSidebar, setShowSidebar] = useState(true);
   const [rightPanel, setRightPanel] = useState<null | 'browser' | 'files'>(null);
@@ -139,6 +142,7 @@ export function App() {
     setCanContinue(st.canContinue);
     setStreaming(st.streaming);
     setStreamStartedAt(st.streamStartedAt);
+    setQueuedSteers(st.queuedSteers);
     setPendingQuestion(st.pendingQuestion);
   }, []);
 
@@ -717,9 +721,12 @@ export function App() {
     }
     if (ev.type === 'run.steered') {
       const msg = String(d.message || '');
-      if (msg) {
-        updateSessionEntries(targetSid, (prev) => [...prev, { id: nextId('u'), kind: 'user', text: msg, timestamp: Date.now() }]);
-      }
+      mutateSession(targetSid, (st) => {
+        st.queuedSteers = st.queuedSteers.filter((q) => q !== msg);
+        if (msg) {
+          st.entries = [...st.entries, { id: nextId('u'), kind: 'user', text: msg, timestamp: Date.now() }];
+        }
+      });
       return;
     }
     if (ev.type === 'error') {
@@ -790,9 +797,11 @@ export function App() {
       const trimmed = text.trim();
       if (trimmed && !opts?.continueRun) {
         try {
-          const sr = await api.steerSession(targetSid, trimmed);
+          const sr = await api.steerSession(targetSid, trimmed, false);
           if (sr.active) {
-            pushToast('Steer queued for next step', 'info');
+            mutateSession(targetSid, (st) => {
+              st.queuedSteers = sr.messages && sr.messages.length ? sr.messages : [...st.queuedSteers, trimmed];
+            });
             return;
           }
         } catch (err) {
@@ -837,6 +846,7 @@ export function App() {
       mutateSession(targetSid, (st) => {
         st.streaming = false;
         st.streamStartedAt = null;
+        st.queuedSteers = [];
         st.abortCtrl = null;
         st.runId = '';
       });
@@ -1207,6 +1217,26 @@ export function App() {
             onConsumeQueuedImages={() => setQueuedImages([])}
             streaming={streaming}
             streamStartedAt={streamStartedAt}
+            queuedSteers={queuedSteers}
+            onForceSteer={async () => {
+              const targetSid = sessionIdRef.current;
+              try {
+                await api.steerSession(targetSid, '', true);
+                pushToast('Force-steering active step...', 'info');
+              } catch (err) {
+                pushToast(String(err), 'err');
+              }
+            }}
+            onCancelSteer={async () => {
+              const targetSid = sessionIdRef.current;
+              try {
+                await api.cancelSteer(targetSid);
+                mutateSession(targetSid, (st) => { st.queuedSteers = []; });
+                pushToast('Queued steer cancelled', 'info');
+              } catch (err) {
+                pushToast(String(err), 'err');
+              }
+            }}
             onSend={(t, imgs) => void sendPrompt(t, imgs)}
             onContinue={() => void sendPrompt('', [], { continueRun: true })}
             onCancel={() => {
@@ -1218,6 +1248,7 @@ export function App() {
                 cur.pendingQuestion = null;
                 cur.streaming = false;
                 cur.streamStartedAt = null;
+                cur.queuedSteers = [];
                 cur.canContinue = true;
               });
             }}

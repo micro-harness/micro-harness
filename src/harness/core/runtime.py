@@ -290,19 +290,40 @@ class Runtime:
         items = queues.pop(session_id, [])
         return items
 
-    def steer_session(self, session_id: str, message: str) -> dict[str, Any]:
-        """Queue a mid-turn steering message consumed at the next ReAct step boundary."""
+    def steer_session(self, session_id: str, message: str = "", *, force: bool = True) -> dict[str, Any]:
+        """Queue a mid-turn steering message; when `force=True`, interrupt active thinking or tool execution."""
         if not hasattr(self, "_steer_queues"):
             self._steer_queues: dict[str, list[str]] = {}
         active = session_id in getattr(self, "_active_session_runs", {})
         msg = str(message or "").strip()
-        if msg and active:
-            self._steer_queues.setdefault(session_id, []).append(msg)
+        if not active:
+            return {"ok": True, "active": False, "session_id": session_id, "queued": 0, "forced": False, "messages": []}
+        queue = self._steer_queues.setdefault(session_id, [])
+        if msg:
+            queue.append(msg)
+        forced = False
+        if force and queue:
             ev = self._active_steer_events.get(session_id)
             if ev is not None:
                 ev.set()
-            return {"ok": True, "active": True, "session_id": session_id, "queued": len(self._steer_queues[session_id])}
-        return {"ok": True, "active": active, "session_id": session_id, "queued": 0}
+                forced = True
+        return {
+            "ok": True,
+            "active": True,
+            "session_id": session_id,
+            "queued": len(queue),
+            "forced": forced,
+            "messages": list(queue),
+        }
+
+    def cancel_steer(self, session_id: str) -> dict[str, Any]:
+        """Cancel all queued steering messages for `session_id` without interrupting the active run."""
+        queues = getattr(self, "_steer_queues", None)
+        removed = len(queues.pop(session_id, [])) if queues else 0
+        ev = self._active_steer_events.get(session_id)
+        if ev is not None:
+            ev.clear()
+        return {"ok": True, "session_id": session_id, "cancelled": removed}
 
     def _drain_steer_queue(self, session_id: str) -> list[str]:
         queues = getattr(self, "_steer_queues", None)

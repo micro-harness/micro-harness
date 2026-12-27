@@ -1120,6 +1120,63 @@ textarea:focus, textarea:focus-visible {
 
 /* Composer image thumbnails & drag state */
 .composer-card.dragging { border-color: var(--accent); box-shadow: 0 0 0 2px rgba(59, 130, 246, 0.25); }
+.steer-queue-bar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 10px;
+  margin-bottom: 8px;
+  border: 1px solid rgba(251, 191, 36, 0.28);
+  border-radius: var(--radius-sm);
+  background: rgba(251, 191, 36, 0.06);
+  font-size: 12px;
+}
+.steer-queue-label {
+  color: #fbbf24;
+  font-weight: 500;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+.steer-queue-text {
+  color: var(--text);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  flex: 1;
+  min-width: 0;
+  font-family: var(--font-mono);
+  font-size: 11.5px;
+}
+.steer-queue-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+.steer-btn {
+  padding: 3px 8px;
+  border-radius: 6px;
+  font-size: 11px;
+  font-weight: 500;
+  cursor: pointer;
+  border: 1px solid var(--border);
+  background: var(--bg-elevated);
+  color: var(--text-muted);
+  transition: background 120ms ease, color 120ms ease, border-color 120ms ease;
+}
+.steer-btn.force {
+  border-color: rgba(251, 191, 36, 0.45);
+  background: rgba(251, 191, 36, 0.14);
+  color: #fde68a;
+}
+.steer-btn.force:hover {
+  background: rgba(251, 191, 36, 0.24);
+  color: #fffbeb;
+}
+.steer-btn.cancel:hover {
+  color: var(--text);
+  border-color: var(--border-strong, #333);
+}
 .attach-strip { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 8px; }
 .attach-chip {
   display: inline-flex;

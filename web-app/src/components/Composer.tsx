@@ -86,6 +86,9 @@ export function Composer({
   onConsumeQueuedImages,
   streaming,
   streamStartedAt,
+  queuedSteers = [],
+  onForceSteer,
+  onCancelSteer,
   onSend,
   onContinue,
   onCancel,
@@ -108,6 +111,9 @@ export function Composer({
   onConsumeQueuedImages?: () => void;
   streaming: boolean;
   streamStartedAt?: number | null;
+  queuedSteers?: string[];
+  onForceSteer?: () => void;
+  onCancelSteer?: () => void;
   onSend: (text: string, images: ImagePayload[]) => void;
   onContinue: () => void;
   onCancel: () => void;
@@ -248,6 +254,38 @@ export function Composer({
           if (added.length) setImages((prev) => [...prev, ...added]);
         }}
       >
+        {streaming && queuedSteers.length > 0 && (
+          <div className="steer-queue-bar" role="status" aria-live="polite">
+            <span className="steer-queue-label">
+              ↳ Queued steer{queuedSteers.length > 1 ? ` (${queuedSteers.length})` : ''}:
+            </span>
+            <span className="steer-queue-text" title={queuedSteers.join(' / ')}>
+              {queuedSteers[queuedSteers.length - 1]}
+            </span>
+            <div className="steer-queue-actions">
+              {onForceSteer && (
+                <button
+                  type="button"
+                  className="steer-btn force"
+                  title="Interrupt current thinking or tool call and apply steer immediately"
+                  onClick={onForceSteer}
+                >
+                  ⚡ Force steer
+                </button>
+              )}
+              {onCancelSteer && (
+                <button
+                  type="button"
+                  className="steer-btn cancel"
+                  title="Cancel queued steer"
+                  onClick={onCancelSteer}
+                >
+                  Cancel
+                </button>
+              )}
+            </div>
+          </div>
+        )}
         {images.length > 0 && (
           <div className="attach-strip">
             {images.map((img, i) => (

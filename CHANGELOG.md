@@ -2,6 +2,14 @@
 
 All notable changes to **ZeroHarness** (`zeroharness`) by **TrixSec** are documented in this file.
 
+## [0.4.9] - 2026-12-28
+
+### Added
+- **Force Steer & Cancel Steer (`runtime.py`, `sessions.py`, `react.py`, `Composer.tsx`, `App.tsx`)**:
+  - `POST /sessions/{sid}/steer` now supports `force: bool` (`force=false` queues cleanly for the next step; `force=true` immediately cancels active thinking streams or running tool calls and redirects the agent with protocol-valid tool results).
+  - Added `POST /sessions/{sid}/steer/cancel` (and `DELETE /sessions/{sid}/steer`) to cancel queued steers without disturbing the running turn.
+  - Added a per-session inline **Queued steer** bar in the Web UI composer with **Force steer** and **Cancel** buttons.
+
 ## [0.4.8] - 2026-12-27
 
 ### Fixed

@@ -275,39 +275,79 @@ class ReActArchitecture(Architecture):
                         stream_kwargs["reasoning_effort"] = str(ctx.variables.get("_thinking_depth") or "medium")
                     if "max_tokens" in stream_params:
                         stream_kwargs["max_tokens"] = 32000
-                    async for chunk in ctx.model.stream(model_msgs, **stream_kwargs):
-                        if ctx.cancelled:
-                            break
-                        if ctx.steer_event.is_set():
-                            interrupted_by_steer = True
-                            break
-                        if chunk.thinking:
-                            think_parts.append(chunk.thinking)
-                            await ctx.emit("thinking.delta", {"step": ctx.steps, "delta": chunk.thinking})
-                        if chunk.delta:
-                            text_parts.append(chunk.delta)
-                            await ctx.emit("token.delta", {"step": ctx.steps, "delta": chunk.delta})
-                        if chunk.tool_calls:
-                            tool_calls.extend(chunk.tool_calls)
-                            # Streaming tool pre-execution: overlap concurrency-safe read-only tools with LLM streaming
-                            for _tc in chunk.tool_calls:
-                                if (
-                                    _tc.id not in pre_exec_tasks
-                                    and _tc.name not in ("web_fetch", "web_search")
-                                    and ctx.tools.is_concurrency_safe(_tc.name)
-                                ):
-                                    pre_exec_tasks[_tc.id] = asyncio.create_task(
-                                        ctx.tools.execute(
-                                            _tc,
-                                            plugins=ctx.plugins,
-                                            spill=ctx.spill,
-                                            permission_policy=ctx.permission_policy,
+                    stream_iter = ctx.model.stream(model_msgs, **stream_kwargs).__aiter__()
+                    try:
+                        while True:
+                            if ctx.cancelled:
+                                break
+                            if ctx.steer_event.is_set():
+                                interrupted_by_steer = True
+                                break
+                            next_task = asyncio.create_task(stream_iter.__anext__())
+                            steer_wait = asyncio.create_task(ctx.steer_event.wait())
+                            cancel_wait = asyncio.create_task(ctx.cancel_event.wait())
+                            done, pending = await asyncio.wait(
+                                {next_task, steer_wait, cancel_wait},
+                                return_when=asyncio.FIRST_COMPLETED,
+                            )
+                            for p_task in pending:
+                                p_task.cancel()
+                            if steer_wait in done and next_task not in done:
+                                interrupted_by_steer = True
+                                try:
+                                    await next_task
+                                except (asyncio.CancelledError, StopAsyncIteration, Exception):
+                                    pass
+                                break
+                            if cancel_wait in done and next_task not in done:
+                                try:
+                                    await next_task
+                                except (asyncio.CancelledError, StopAsyncIteration, Exception):
+                                    pass
+                                break
+                            try:
+                                chunk = next_task.result()
+                            except StopAsyncIteration:
+                                break
+                            if ctx.cancelled:
+                                break
+                            if ctx.steer_event.is_set():
+                                interrupted_by_steer = True
+                                break
+                            if chunk.thinking:
+                                think_parts.append(chunk.thinking)
+                                await ctx.emit("thinking.delta", {"step": ctx.steps, "delta": chunk.thinking})
+                            if chunk.delta:
+                                text_parts.append(chunk.delta)
+                                await ctx.emit("token.delta", {"step": ctx.steps, "delta": chunk.delta})
+                            if chunk.tool_calls:
+                                tool_calls.extend(chunk.tool_calls)
+                                # Streaming tool pre-execution: overlap concurrency-safe read-only tools with LLM streaming
+                                for _tc in chunk.tool_calls:
+                                    if (
+                                        _tc.id not in pre_exec_tasks
+                                        and _tc.name not in ("web_fetch", "web_search")
+                                        and ctx.tools.is_concurrency_safe(_tc.name)
+                                    ):
+                                        pre_exec_tasks[_tc.id] = asyncio.create_task(
+                                            ctx.tools.execute(
+                                                _tc,
+                                                plugins=ctx.plugins,
+                                                spill=ctx.spill,
+                                                permission_policy=ctx.permission_policy,
+                                            )
                                         )
-                                    )
-                        if chunk.usage is not None:
-                            step_usage.add(chunk.usage)
-                        if getattr(chunk, "finish_reason", ""):
-                            finish_reason = str(chunk.finish_reason)
+                            if chunk.usage is not None:
+                                step_usage.add(chunk.usage)
+                            if getattr(chunk, "finish_reason", ""):
+                                finish_reason = str(chunk.finish_reason)
+                    finally:
+                        aclose = getattr(stream_iter, "aclose", None)
+                        if aclose is not None:
+                            try:
+                                await aclose()
+                            except Exception:
+                                pass
                     break
                 except Exception as exc:
                     err_l = str(exc).lower()
@@ -469,14 +509,100 @@ class ReActArchitecture(Architecture):
             from ..tools.registry import partition_tool_calls
 
             results_by_id: dict[str, ToolResult] = {}
-            for is_parallel, batch in partition_tool_calls(tool_calls, ctx.tools):
-                if is_parallel and len(batch) > 1:
-                    batch_res = await asyncio.gather(*(_run_tc(tc_item) for tc_item in batch))
-                    for tc_item, r_item in zip(batch, batch_res):
-                        results_by_id[tc_item.id] = r_item
+            tools_interrupted_by_steer = False
+
+            async def _run_batch_interruptible(items: list[ToolCall], parallel: bool) -> None:
+                nonlocal tools_interrupted_by_steer
+                if ctx.steer_event.is_set():
+                    tools_interrupted_by_steer = True
+                    return
+                if parallel and len(items) > 1:
+                    tasks = {tc_item.id: asyncio.create_task(_run_tc(tc_item)) for tc_item in items}
+                    steer_wait = asyncio.create_task(ctx.steer_event.wait())
+                    cancel_wait = asyncio.create_task(ctx.cancel_event.wait())
+                    pending_tool_tasks = set(tasks.values())
+                    while pending_tool_tasks:
+                        done, _ = await asyncio.wait(
+                            pending_tool_tasks | {steer_wait, cancel_wait},
+                            return_when=asyncio.FIRST_COMPLETED,
+                        )
+                        if steer_wait in done or cancel_wait in done:
+                            if steer_wait in done:
+                                tools_interrupted_by_steer = True
+                            for t in pending_tool_tasks:
+                                if not t.done():
+                                    t.cancel()
+                            await asyncio.gather(*pending_tool_tasks, return_exceptions=True)
+                            break
+                        pending_tool_tasks -= done
+                    steer_wait.cancel()
+                    cancel_wait.cancel()
+                    for tc_item in items:
+                        t = tasks[tc_item.id]
+                        if t.done() and not t.cancelled():
+                            try:
+                                results_by_id[tc_item.id] = t.result()
+                            except Exception as exc:
+                                results_by_id[tc_item.id] = ToolResult(
+                                    call_id=tc_item.id, name=tc_item.name, content="", ok=False, error=str(exc)
+                                )
                 else:
-                    for tc_item in batch:
-                        results_by_id[tc_item.id] = await _run_tc(tc_item)
+                    for tc_item in items:
+                        if ctx.steer_event.is_set():
+                            tools_interrupted_by_steer = True
+                            break
+                        if ctx.cancelled:
+                            break
+                        t = asyncio.create_task(_run_tc(tc_item))
+                        steer_wait = asyncio.create_task(ctx.steer_event.wait())
+                        cancel_wait = asyncio.create_task(ctx.cancel_event.wait())
+                        done, pending = await asyncio.wait(
+                            {t, steer_wait, cancel_wait},
+                            return_when=asyncio.FIRST_COMPLETED,
+                        )
+                        for p in pending:
+                            p.cancel()
+                        if t in done and not t.cancelled():
+                            results_by_id[tc_item.id] = t.result()
+                        else:
+                            if steer_wait in done:
+                                tools_interrupted_by_steer = True
+                            try:
+                                await t
+                            except (asyncio.CancelledError, Exception):
+                                pass
+                            break
+
+            for is_parallel, batch in partition_tool_calls(tool_calls, ctx.tools):
+                if tools_interrupted_by_steer or ctx.cancelled:
+                    break
+                await _run_batch_interruptible(batch, is_parallel)
+
+            if tools_interrupted_by_steer:
+                ctx.steer_event.clear()
+                for _t in pre_exec_tasks.values():
+                    _t.cancel()
+                pre_exec_tasks.clear()
+                for tc_item in tool_calls:
+                    if tc_item.id not in results_by_id:
+                        results_by_id[tc_item.id] = ToolResult(
+                            call_id=tc_item.id,
+                            name=tc_item.name,
+                            content="",
+                            ok=False,
+                            error="Interrupted by user force-steer.",
+                        )
+            elif ctx.cancelled:
+                for tc_item in tool_calls:
+                    if tc_item.id not in results_by_id:
+                        results_by_id[tc_item.id] = ToolResult(
+                            call_id=tc_item.id,
+                            name=tc_item.name,
+                            content="",
+                            ok=False,
+                            error="Cancelled by user.",
+                        )
+
             tc_by_id = {tc.id: tc for tc in tool_calls}
             results = [results_by_id[tc.id] for tc in tool_calls]
             user_declined = False

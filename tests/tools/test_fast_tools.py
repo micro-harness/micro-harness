@@ -341,3 +341,104 @@ def test_skill_catalog_and_skill_loader_tool(tmp_path: pathlib.Path) -> None:
     assert res.output == "skill applied"
     assert any("<available_skills>" in c and "demo-skill: Helps with demo tasks." in c for c in seen_ctx)
     assert any("Run demo step 1." in c for c in seen_ctx)
+
+
+def test_force_steer_interrupts_running_tool_and_cancel_steer(tmp_path: pathlib.Path) -> None:
+    from harness import tool
+    from harness.core.types import ToolCall
+    from harness.providers.base import ModelChunk
+
+    tool_started = asyncio.Event()
+    tool_cancelled = False
+
+    @tool(access="read")
+    async def slow_tool(note: str = "") -> str:
+        nonlocal tool_cancelled
+        tool_started.set()
+        try:
+            await asyncio.sleep(30.0)
+            return f"finished:{note}"
+        except asyncio.CancelledError:
+            tool_cancelled = True
+            raise
+
+    seen_prompts: list[list[str]] = []
+
+    class SlowToolProvider(MockProvider):
+        def __init__(self) -> None:
+            super().__init__()
+            self._n = 0
+
+        async def stream(self, messages, *, tools=None, temperature=None, max_tokens=None):
+            self._n += 1
+            seen_prompts.append([m.content for m in messages])
+            if self._n == 1:
+                yield ModelChunk(tool_calls=[ToolCall(id="call_slow", name="slow_tool", arguments={"note": "wait"})])
+            else:
+                yield ModelChunk(delta="steered_after_tool_abort")
+
+    async def _run() -> None:
+        rt = Runtime(storage=tmp_path / "fs", workspace_root=tmp_path, enable_coding_tools=False)
+        agent = Agent(id="a", model=SlowToolProvider(), tools=(slow_tool,))
+        run_task = asyncio.create_task(rt.run(agent, "start slow", session_id="s_fs"))
+        await asyncio.wait_for(tool_started.wait(), timeout=5.0)
+
+        # 1. Queue without force -> does NOT interrupt slow_tool, and cancel_steer drops it cleanly
+        q1 = rt.steer_session("s_fs", "cancelled steer", force=False)
+        assert q1["queued"] == 1 and q1["forced"] is False
+        c1 = rt.cancel_steer("s_fs")
+        assert c1["cancelled"] == 1
+        assert not tool_cancelled
+
+        # 2. Queue + force steer -> immediately aborts slow_tool and redirects next step
+        q2 = rt.steer_session("s_fs", "abort tool and pivot", force=False)
+        assert q2["queued"] == 1 and q2["forced"] is False
+        f2 = rt.steer_session("s_fs", "", force=True)
+        assert f2["forced"] is True
+
+        res = await asyncio.wait_for(run_task, timeout=5.0)
+        assert res.output == "steered_after_tool_abort"
+        assert tool_cancelled is True
+        assert any("Interrupted by user force-steer." in c for c in seen_prompts[1])
+        assert any("abort tool and pivot" in c for c in seen_prompts[1])
+        assert all("cancelled steer" not in c for c in seen_prompts[1])
+        rt.close()
+
+    asyncio.run(_run())
+
+
+def test_force_steer_interrupts_silent_thinking_stream(tmp_path: pathlib.Path) -> None:
+    from harness.providers.base import ModelChunk
+
+    stream_started = asyncio.Event()
+    seen: list[list[str]] = []
+
+    class SilentThinkingProvider(MockProvider):
+        def __init__(self) -> None:
+            super().__init__()
+            self._n = 0
+
+        async def stream(self, messages, *, tools=None, temperature=None, max_tokens=None):
+            self._n += 1
+            seen.append([m.content for m in messages])
+            if self._n == 1:
+                stream_started.set()
+                yield ModelChunk(thinking="deep thinking...")
+                await asyncio.sleep(30.0)
+                yield ModelChunk(delta="never reached")
+            else:
+                yield ModelChunk(delta="steered_from_thinking")
+
+    async def _run() -> None:
+        rt = Runtime(storage=tmp_path / "ft", workspace_root=tmp_path, enable_coding_tools=False)
+        agent = Agent(id="a", model=SilentThinkingProvider())
+        run_task = asyncio.create_task(rt.run(agent, "think long", session_id="s_ft"))
+        await asyncio.wait_for(stream_started.wait(), timeout=5.0)
+        await asyncio.sleep(0.05)
+        rt.steer_session("s_ft", "stop thinking and answer", force=True)
+        res = await asyncio.wait_for(run_task, timeout=5.0)
+        assert res.output == "steered_from_thinking"
+        assert any("stop thinking and answer" in c for c in seen[1])
+        rt.close()
+
+    asyncio.run(_run())
