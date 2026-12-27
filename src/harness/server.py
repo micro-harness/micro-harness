@@ -77,9 +77,30 @@ def _auto_select_default_model(storage_path: pathlib.Path) -> str:
     return "nvidia:nvidia/nemotron-3.5-super-vl-120b-a12b"
 
 
-def _pick_available_port(host: str, preferred_port: int, *, strict: bool = False, max_scan: int = 20) -> int:
-    """Return `preferred_port` if free, otherwise scan upward up to `max_scan` ports."""
-    if preferred_port == 0 or strict:
+def _pick_available_port(
+    host: str,
+    preferred_port: int,
+    *,
+    strict: bool = False,
+    wait_seconds: float = 0.0,
+    max_scan: int = 20,
+) -> int:
+    """Return `preferred_port` if free (optionally waiting up to `wait_seconds` during restart), else scan upward."""
+    if preferred_port == 0:
+        return 0
+    if wait_seconds > 0:
+        deadline = time.monotonic() + wait_seconds
+        while time.monotonic() < deadline:
+            with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
+                try:
+                    s.bind((host, preferred_port))
+                    return preferred_port
+                except OSError as exc:
+                    if exc.errno in (errno.EADDRINUSE, 10048, 10013):
+                        time.sleep(0.15)
+                        continue
+                    break
+    if strict:
         return preferred_port
     for offset in range(max_scan + 1):
         candidate = preferred_port + offset
@@ -125,6 +146,7 @@ def build_server_arg_parser(
     parser.add_argument("--coding-tools", action=argparse.BooleanOptionalAction, default=True)
     parser.add_argument("--mirage", action="store_true")
     parser.add_argument("--web-dist", default=None, help="Path to built Web UI dist/ directory")
+    parser.add_argument("--restarting", action="store_true", help=argparse.SUPPRESS)
     parser.add_argument(
         "--open",
         action=argparse.BooleanOptionalAction,
@@ -180,7 +202,12 @@ async def _serve(args: argparse.Namespace) -> int:
         instructions=DEFAULT_SYSTEM_PROMPT,
         budget=Budget(max_steps=500, max_tokens=None),
     )
-    chosen_port = _pick_available_port(args.host, int(args.port), strict=bool(getattr(args, "strict_port", False)))
+    chosen_port = _pick_available_port(
+        args.host,
+        int(args.port),
+        strict=bool(getattr(args, "strict_port", False)),
+        wait_seconds=8.0 if getattr(args, "restarting", False) else 0.0,
+    )
     if chosen_port != int(args.port) and int(args.port) != 0:
         print(f"Port {args.port} is busy — switching to http://{args.host}:{chosen_port}", flush=True)
 

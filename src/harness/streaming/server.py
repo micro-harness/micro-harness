@@ -242,9 +242,13 @@ class SSEServer:
         from ..tools.interaction import set_interactive_question_mode
 
         if self._server is not None:
-            self._server.close()
-            await self._server.wait_closed()
+            srv = self._server
             self._server = None
+            srv.close()
+            try:
+                await asyncio.wait_for(srv.wait_closed(), timeout=0.4)
+            except (TimeoutError, asyncio.TimeoutError, Exception):
+                pass
         set_interactive_question_mode(False)
 
     async def _send_json(

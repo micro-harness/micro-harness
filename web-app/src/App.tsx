@@ -167,6 +167,8 @@ export function App() {
       }
       setUpdatePhase('restarting');
       setStatus('offline');
+      eventSourceRef.current?.close();
+      eventSourceRef.current = null;
       pushToast(`Installed v${res.to_version || targetVer} — restarting server & UI…`, 'ok');
 
       // Wait briefly for the old process to close its socket, then poll /health until the upgraded server is up
@@ -208,8 +210,10 @@ export function App() {
 
   // Subscribe to ALL proactive background runs on this session (automations, schedule_wakeup, etc.)
   const seenBgRunsRef = useRef<Set<string>>(new Set());
+  const eventSourceRef = useRef<EventSource | null>(null);
   useEffect(() => {
     const es = new EventSource(`/events?session_id=${encodeURIComponent(sessionId)}&since=latest`);
+    eventSourceRef.current = es;
     es.onmessage = (evt) => {
       try {
         const ev = JSON.parse(evt.data) as StreamEvent;

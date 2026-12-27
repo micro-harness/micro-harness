@@ -79,15 +79,16 @@ def _build_restart_command(server: Any) -> list[str]:
     """Construct the detached command to relaunch the backend on the same port without opening a duplicate browser tab."""
     custom_argv = getattr(server, "restart_argv", None)
     if isinstance(custom_argv, list) and custom_argv:
-        # Ensure --no-open is set so the existing browser tab reloads instead of spawning a second tab
-        cleaned = [a for a in custom_argv if a not in ("--open", "--no-open")]
-        return [sys.executable, "-m", "harness.web", "--no-open", *cleaned]
+        # Ensure --no-open and --restarting are set so it waits for the same port & doesn't open a second tab
+        cleaned = [a for a in custom_argv if a not in ("--open", "--no-open", "--restarting")]
+        return [sys.executable, "-m", "harness.web", "--no-open", "--restarting", *cleaned]
 
     cmd = [
         sys.executable,
         "-m",
         "harness.web",
         "--no-open",
+        "--restarting",
         "--host",
         str(getattr(server, "host", "127.0.0.1")),
         "--port",
@@ -103,16 +104,21 @@ def _build_restart_command(server: Any) -> list[str]:
 
 
 async def _graceful_restart(server: Any, cmd: list[str]) -> None:
-    """Release the listening socket, spawn the upgraded ZeroHarness server, and exit."""
-    await asyncio.sleep(0.35)
+    """Release the listening socket without blocking on open SSE streams, spawn the upgraded server, and exit."""
+    await asyncio.sleep(0.25)
     try:
         automations = getattr(server.runtime, "automations", None)
         if automations is not None:
-            await automations.stop()
+            await asyncio.wait_for(automations.stop(), timeout=0.5)
     except Exception:
         pass
+
+    # Immediately close the listening socket (do NOT block forever on open /events SSE connections!)
     try:
-        await server.stop()
+        raw_srv = getattr(server, "_server", None)
+        if raw_srv is not None:
+            raw_srv.close()
+            server._server = None
     except Exception:
         pass
     try:
@@ -120,23 +126,52 @@ async def _graceful_restart(server: Any, cmd: list[str]) -> None:
     except Exception:
         pass
 
+    # Redirect stdio cleanly so DETACHED_PROCESS on Windows never crashes with invalid console handles
+    log_fp = None
+    try:
+        storage = getattr(server.runtime, "_storage_path", None) or (pathlib.Path.home() / ".zeroharness")
+        log_dir = pathlib.Path(storage)
+        log_dir.mkdir(parents=True, exist_ok=True)
+        log_fp = open(log_dir / "restart.log", "a", encoding="utf-8")
+        log_fp.write(f"\n--- ZeroHarness auto-restart ({time.strftime('%Y-%m-%d %H:%M:%S')}) ---\ncmd: {cmd}\n")
+        log_fp.flush()
+    except Exception:
+        log_fp = None
+
     popen_kwargs: dict[str, Any] = {
         "cwd": str(pathlib.Path.cwd()),
         "env": dict(os.environ),
-        "close_fds": True,
+        "stdin": subprocess.DEVNULL,
+        "stdout": log_fp if log_fp is not None else subprocess.DEVNULL,
+        "stderr": log_fp if log_fp is not None else subprocess.DEVNULL,
     }
     if os.name == "nt":
         popen_kwargs["creationflags"] = (
             getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0)
             | getattr(subprocess, "DETACHED_PROCESS", 0)
+            | getattr(subprocess, "CREATE_NO_WINDOW", 0)
         )
     else:
         popen_kwargs["start_new_session"] = True
+        popen_kwargs["close_fds"] = True
 
     try:
         subprocess.Popen(cmd, **popen_kwargs)
-    except Exception:
-        pass
+    except Exception as exc:
+        if log_fp is not None:
+            try:
+                log_fp.write(f"Failed to spawn replacement process: {exc}\n")
+                log_fp.flush()
+            except Exception:
+                pass
+    finally:
+        if log_fp is not None:
+            try:
+                log_fp.close()
+            except Exception:
+                pass
+
+    await asyncio.sleep(0.1)
     sys.stdout.flush()
     sys.stderr.flush()
     os._exit(0)

@@ -2,6 +2,14 @@
 
 All notable changes to **ZeroHarness** (`zeroharness`) by **TrixSec** are documented in this file.
 
+## [0.4.5] - 2026-12-27
+
+### Fixed
+- **Reliable one-click auto-restart on Windows/macOS/Linux (`update.py`, `streaming/server.py`, `server.py`, `App.tsx`)**:
+  - Prevented `SSEServer.stop()` and `_graceful_restart()` from deadlocking on `wait_closed()` while `/events` SSE connections are open.
+  - Redirected detached replacement process stdio cleanly to `<storage>/restart.log` + `DEVNULL` so Windows `DETACHED_PROCESS` never crashes on invalid console handles.
+  - Added `--restarting` port-wait (`8s`) so the upgraded server rebinds the exact same port instead of drifting to the next port, and explicitly closed `EventSource` in the browser before polling `/health`.
+
 ## [0.4.4] - 2026-12-27
 
 ### Fixed

@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "zeroharness"
-version = "0.4.4"
+version = "0.4.5"
 description = "ZeroHarness: ultra-lightweight, zero-dependency Python agent runtime with grounded SQLite memory, cache-stable deferred tool discovery, non-blocking swarm delegation, live WebSocket CDP browser, workspace file explorer & editor, SSE streaming, and bundled local Web UI."
 readme = "README.md"
 license = "MIT"
