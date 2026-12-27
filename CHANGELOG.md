@@ -2,6 +2,11 @@
 
 All notable changes to **ZeroHarness** (`zeroharness`) by **TrixSec** are documented in this file.
 
+## [0.4.1] - 2026-12-27
+
+### Fixed
+- Updated `README.md` with absolute `raw.githubusercontent.com` ZeroHarness SVG logo URL and orange `for-the-badge` PyPI monthly downloads badge so both GitHub and PyPI render the brand banner cleanly.
+
 ## [0.4.0] - 2026-12-27
 
 ### Added

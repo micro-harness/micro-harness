@@ -2,9 +2,9 @@
   <img src="https://raw.githubusercontent.com/zeroharness-ai/zeroharness/main/assets/zeroharness-logo.svg" alt="ZeroHarness" width="540" />
 </p>
 
-# ZeroHarness v0.4.0 - Developer Preview
+# ZeroHarness v0.4.1 - Developer Preview
 
-> **WARNING - Developer Preview (Breaking Changes Possible):** `zeroharness` (`v0.4.0`) ships the **zero-dependency Python agent runtime**, **Vanta Black React Web UI**, and **zero-dependency TypeScript TUI**. Public Python APIs, REST/SSE/WebSocket event schemas, SQLite storage layout, tool signatures, and CLI flags may evolve before `v1.0.0`.
+> **WARNING - Developer Preview (Breaking Changes Possible):** `zeroharness` (`v0.4.1`) ships the **zero-dependency Python agent runtime**, **Vanta Black React Web UI**, and **zero-dependency TypeScript TUI**. Public Python APIs, REST/SSE/WebSocket event schemas, SQLite storage layout, tool signatures, and CLI flags may evolve before `v1.0.0`.
 
 Ultra-lightweight, zero-dependency Python agent runtime by **TrixSec** with 225+ built-in providers + OAuth logins, Vanta Black Web UI with live WebSocket CDP browser & workspace file explorer/editor, grounded non-hallucinating `MEMORY.md`, deferred `tool_search`, blocking `ask_user` prompts, non-blocking swarm delegation with live steering, idle session recaps, per-model effort tiers, Mirage image perception, Intelligent UI, SSE/REST streaming, and a zero-dependency TypeScript TUI.
 
