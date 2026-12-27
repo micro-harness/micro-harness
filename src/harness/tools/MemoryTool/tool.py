@@ -16,6 +16,7 @@ from __future__ import annotations
 
 from datetime import datetime, timezone
 import pathlib
+import re
 import time
 from typing import Any
 
@@ -40,15 +41,31 @@ def _read_if_exists(path: pathlib.Path) -> str:
         return ""
 
 
-def _resolve_scope_path(
+def _resolve_scope_dir(
     scope: str,
     *,
     storage_dir: pathlib.Path,
     workspace_root: pathlib.Path | None,
 ) -> pathlib.Path:
     if (scope or "").strip().lower() == "workspace" and workspace_root is not None:
-        return workspace_root.resolve() / ".mh" / "MEMORY.md"
-    return storage_dir.resolve() / "memory" / "MEMORY.md"
+        return workspace_root.resolve() / ".mh"
+    return storage_dir.resolve() / "memory"
+
+
+def _resolve_scope_path(
+    scope: str,
+    *,
+    storage_dir: pathlib.Path,
+    workspace_root: pathlib.Path | None,
+) -> pathlib.Path:
+    return _resolve_scope_dir(scope, storage_dir=storage_dir, workspace_root=workspace_root) / "MEMORY.md"
+
+
+def _sanitize_slug(raw: str) -> str:
+    name = (raw or "").strip().lower()
+    if name.endswith(".md"):
+        name = name[:-3]
+    return re.sub(r"[^a-z0-9_-]+", "-", name).strip("-")
 
 
 def truncate_entrypoint_content(
@@ -134,10 +151,16 @@ def make_memory_tools(
     else:
         base_storage = pathlib.Path(storage_dir)
 
-    async def memory_read(scope: str = "global") -> str:
-        """Read persistent MEMORY.md (global or workspace)."""
+    async def memory_read(scope: str = "global", name: str = "") -> str:
+        """Read persistent MEMORY.md index or a specific topic memory file (global or workspace)."""
         sc = "workspace" if (scope or "").strip().lower() == "workspace" else "global"
-        path = _resolve_scope_path(sc, storage_dir=base_storage, workspace_root=workspace_root)
+        mem_dir = _resolve_scope_dir(sc, storage_dir=base_storage, workspace_root=workspace_root)
+        slug = _sanitize_slug(name) if name else ""
+        if slug:
+            topic_path = mem_dir / f"{slug}.md"
+            content = _read_if_exists(topic_path).strip()
+            return content if content else f"(memory topic {slug!r} not found at {topic_path})"
+        path = mem_dir / "MEMORY.md"
         content = truncate_entrypoint_content(_read_if_exists(path))
         return content if content else f"(empty memory at {path})"
 
@@ -146,8 +169,15 @@ def make_memory_tools(
         memory_type: str = "project",
         scope: str = "global",
         mode: str = "append",
+        name: str = "",
+        description: str = "",
     ) -> str:
-        """Save a typed (`user`, `feedback`, `project`, `reference`) note to MEMORY.md."""
+        """Save a typed (`user`, `feedback`, `project`, `reference`) memory.
+
+        When `name` (short kebab-case slug) is provided, atomically writes
+        `<memory_dir>/<name>.md` with YAML frontmatter and upserts a one-line
+        index pointer in `<memory_dir>/MEMORY.md`.
+        """
         mtype = (memory_type or "").strip().lower()
         if mtype not in MEMORY_TYPES:
             return f"ERROR: invalid memory_type {memory_type!r}; must be one of {', '.join(MEMORY_TYPES)}."
@@ -156,51 +186,102 @@ def make_memory_tools(
             return "ERROR: content must be non-empty."
         from ...security.secret_scanner import scan_for_secrets
 
-        found_secrets = scan_for_secrets(clean)
+        combined_check = "\n".join(p for p in (name, description, clean) if p)
+        found_secrets = scan_for_secrets(combined_check)
         if found_secrets:
             labels = ", ".join(s.label for s in found_secrets)
             return f"ERROR: Refused to save memory containing secret(s): {labels}. Remove credentials before saving."
         sc = "workspace" if (scope or "").strip().lower() == "workspace" else "global"
+        mem_dir = _resolve_scope_dir(sc, storage_dir=base_storage, workspace_root=workspace_root)
+        mem_dir.mkdir(parents=True, exist_ok=True)
+        idx_path = mem_dir / "MEMORY.md"
+
+        slug = _sanitize_slug(name) if name else ""
+        if slug:
+            fname = f"{slug}.md"
+            topic_path = mem_dir / fname
+            hook = (description or "").strip().replace("\n", " ")
+            if not hook:
+                first_line = clean.splitlines()[0].strip().lstrip("-*# ").strip()
+                hook = first_line[:140]
+            else:
+                hook = hook[:160]
+            topic_body = (
+                f"---\n"
+                f"name: {slug}\n"
+                f"description: {hook}\n"
+                f"type: {mtype}\n"
+                f"---\n\n"
+                f"{clean}\n"
+            )
+            topic_path.write_text(topic_body, encoding="utf-8")
+
+            existing_idx = _read_if_exists(idx_path)
+            pointer = f"- [{slug}]({fname}) - [{mtype}] {hook}"
+            kept = [ln for ln in existing_idx.splitlines() if f"]({fname})" not in ln and ln.strip()]
+            kept.append(pointer)
+            idx_path.write_text("\n".join(kept).strip() + "\n", encoding="utf-8")
+            return (
+                f"Saved memory ({mtype}) to {topic_path} and updated index {idx_path} with:\n"
+                f"{pointer}\n"
+                "(file state is current in your context; no need to read_file back)"
+            )
+
         md = "replace" if (mode or "").strip().lower() == "replace" else "append"
-        path = _resolve_scope_path(sc, storage_dir=base_storage, workspace_root=workspace_root)
-        path.parent.mkdir(parents=True, exist_ok=True)
         stamp = datetime.now(timezone.utc).strftime("%Y-%m-%d")
         entry = f"- [{stamp}] [{mtype}] {clean}" if md == "append" and not clean.startswith("- [") else clean
         if md == "replace":
             nxt = entry.rstrip() + "\n"
         else:
-            existing = _read_if_exists(path).rstrip()
+            existing = _read_if_exists(idx_path).rstrip()
             nxt = f"{existing}\n{entry}\n" if existing else f"{entry}\n"
-        path.write_text(nxt, encoding="utf-8")
-        return f"Saved memory ({mtype}) to {path}"
+        idx_path.write_text(nxt, encoding="utf-8")
+        return (
+            f"Saved memory ({mtype}) to {idx_path}\n"
+            f"Written:\n{entry}\n"
+            "(file state is current in your context; no need to read_file back)"
+        )
 
     async def memory_search(query: str) -> str:
-        """Search global and workspace MEMORY.md files for matching lines."""
+        """Search global and workspace MEMORY.md indexes and topic memory files for matching lines."""
         q = str(query or "").lower().strip()
         if not q:
             return "No matching memory entries."
-        paths = [_resolve_scope_path("global", storage_dir=base_storage, workspace_root=workspace_root)]
+        dirs = [_resolve_scope_dir("global", storage_dir=base_storage, workspace_root=workspace_root)]
         if workspace_root is not None:
-            paths.append(_resolve_scope_path("workspace", storage_dir=base_storage, workspace_root=workspace_root))
+            dirs.append(_resolve_scope_dir("workspace", storage_dir=base_storage, workspace_root=workspace_root))
         hits: list[str] = []
-        for path in paths:
-            raw = _read_if_exists(path)
-            if not raw:
-                continue
-            for idx, line in enumerate(raw.splitlines(), 1):
-                if q in line.lower():
-                    hits.append(f"{path}:{idx}: {line}")
+        seen_files: set[pathlib.Path] = set()
+        for mem_dir in dirs:
+            idx_file = mem_dir / "MEMORY.md"
+            candidates: list[pathlib.Path] = [idx_file]
+            if mem_dir.is_dir():
+                for child in sorted(mem_dir.glob("*.md")):
+                    if child != idx_file:
+                        candidates.append(child)
+            for path in candidates:
+                resolved = path.resolve()
+                if resolved in seen_files:
+                    continue
+                seen_files.add(resolved)
+                raw = _read_if_exists(path)
+                if not raw:
+                    continue
+                for idx, line in enumerate(raw.splitlines(), 1):
+                    if q in line.lower():
+                        hits.append(f"{path}:{idx}: {line}")
         return "\n".join(hits[:40]) if hits else "No matching memory entries."
 
     return (
         ToolSpec(
             name="memory_read",
             fn=memory_read,
-            description="Read persistent MEMORY.md (global user memory or workspace memory).",
+            description="Read persistent MEMORY.md index or a specific topic memory file (by `name` slug).",
             parameters={
                 "type": "object",
                 "properties": {
                     "scope": {"type": "string", "enum": ["global", "workspace"], "description": "Memory scope (default global)."},
+                    "name": {"type": "string", "description": "Optional topic slug (e.g. 'no-em-dashes') to read that topic file instead of MEMORY.md."},
                 },
                 "required": [],
             },
@@ -210,21 +291,24 @@ def make_memory_tools(
             name="memory_write",
             fn=memory_write,
             description=(
-                "Save a durable, non-task note to MEMORY.md. Only save `user` (role/prefs), "
-                "`feedback` (how to work), `project` (non-derivable project facts), or `reference` "
-                "(external links). Never save ephemeral tasks, unverified claims, or derivable code."
+                "Save a durable, non-task memory. Pass `name` (short kebab-case slug) and `description` "
+                "(one-line index hook) to atomically write `<memory_dir>/<name>.md` with frontmatter AND "
+                "upsert its one-line pointer in `MEMORY.md` in a single call. Only save `user`, `feedback`, "
+                "`project`, or `reference`. Never save ephemeral tasks, secrets, or derivable code."
             ),
             parameters={
                 "type": "object",
                 "properties": {
-                    "content": {"type": "string", "description": "Concise markdown note to save."},
+                    "name": {"type": "string", "description": "Short kebab-case slug for the topic file (e.g. 'feedback-no-emdashes'). Recommended for all new/updated memories."},
+                    "description": {"type": "string", "description": "Concise one-line summary for the MEMORY.md index."},
+                    "content": {"type": "string", "description": "Markdown body to save (include Why and How to apply for feedback/project memories)."},
                     "memory_type": {
                         "type": "string",
                         "enum": ["user", "feedback", "project", "reference"],
                         "description": "Strict memory category (default project).",
                     },
                     "scope": {"type": "string", "enum": ["global", "workspace"], "description": "Memory scope (default global)."},
-                    "mode": {"type": "string", "enum": ["append", "replace"], "description": "Append or replace (default append)."},
+                    "mode": {"type": "string", "enum": ["append", "replace"], "description": "Only used when `name` is omitted (default append)."},
                 },
                 "required": ["content"],
             },
@@ -233,7 +317,7 @@ def make_memory_tools(
         ToolSpec(
             name="memory_search",
             fn=memory_search,
-            description="Search global and workspace MEMORY.md files for matching lines.",
+            description="Search global and workspace MEMORY.md indexes and topic memory files for matching lines.",
             parameters={
                 "type": "object",
                 "properties": {

@@ -23,8 +23,9 @@ from typing import Any
 from urllib.request import Request, urlopen
 
 PYPI_PACKAGE = "zeroharness"
+PYPI_SIMPLE_URL = f"https://pypi.org/simple/{PYPI_PACKAGE}/"
 PYPI_JSON_URL = f"https://pypi.org/pypi/{PYPI_PACKAGE}/json"
-_CACHE_TTL_SECONDS = 900.0
+_CACHE_TTL_SECONDS = 60.0
 
 _STATUS_CACHE: tuple[float, dict[str, Any]] | None = None
 _UPDATE_IN_PROGRESS = False
@@ -62,8 +63,42 @@ def detect_install_mode() -> str:
 
 
 def fetch_latest_pypi_version(timeout: float = 4.0) -> tuple[str | None, str, str]:
-    """Return (latest_version, release_url, error_msg) from PyPI JSON API."""
-    req = Request(PYPI_JSON_URL, headers={"Accept": "application/json", "User-Agent": "zeroharness-updater/1.0"})
+    """Return (latest_version, release_url, error_msg) using PyPI PEP 691 Simple API (instant purge) with JSON fallback."""
+    # 1) PEP 691 Simple JSON API (purged immediately on upload — same endpoint pip uses)
+    try:
+        req = Request(
+            PYPI_SIMPLE_URL,
+            headers={
+                "Accept": "application/vnd.pypi.simple.v1+json",
+                "Cache-Control": "no-cache",
+                "User-Agent": "zeroharness-updater/1.0",
+            },
+        )
+        with urlopen(req, timeout=timeout) as resp:
+            data = json.loads(resp.read().decode("utf-8", errors="replace"))
+        versions: list[str] = []
+        for entry in data.get("files") or []:
+            if not isinstance(entry, dict) or entry.get("yanked"):
+                continue
+            fname = str(entry.get("filename") or "")
+            m = re.match(rf"^{re.escape(PYPI_PACKAGE)}-([0-9]+(?:\.[0-9]+)*)(?:-|\.tar\.gz)", fname, re.IGNORECASE)
+            if m:
+                versions.append(m.group(1))
+        if versions:
+            latest = max(versions, key=parse_semver)
+            return latest, f"https://pypi.org/project/{PYPI_PACKAGE}/{latest}/", ""
+    except Exception:
+        pass
+
+    # 2) Fallback to legacy PyPI JSON API
+    req = Request(
+        PYPI_JSON_URL,
+        headers={
+            "Accept": "application/json",
+            "Cache-Control": "no-cache",
+            "User-Agent": "zeroharness-updater/1.0",
+        },
+    )
     try:
         with urlopen(req, timeout=timeout) as resp:
             data = json.loads(resp.read().decode("utf-8", errors="replace"))
@@ -210,7 +245,7 @@ async def handle_update_routes(
             "updating": _UPDATE_IN_PROGRESS,
             "error": err,
         }
-        if not err:
+        if not err and (not latest or not is_newer_version(__version__, latest)):
             _STATUS_CACHE = (now, dict(payload))
         await server._send_json(writer, "200 OK", payload)
         return True

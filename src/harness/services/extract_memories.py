@@ -126,7 +126,7 @@ class MemoryExtractor:
 
         idx_path = self.memory_dir / "MEMORY.md"
         idx_text = idx_path.read_text(encoding="utf-8", errors="replace") if idx_path.is_file() else ""
-        pointer = f"- [{title}]({fname}) — {(desc or body[:100]).replace(chr(10), ' ')[:140]}"
+        pointer = f"- [{title}]({fname}) - {(desc or body[:100]).replace(chr(10), ' ')[:140]}"
         lines = [ln for ln in idx_text.splitlines() if f"]({fname})" not in ln]
         lines.append(pointer)
         idx_path.write_text("\n".join(lines).strip() + "\n", encoding="utf-8")

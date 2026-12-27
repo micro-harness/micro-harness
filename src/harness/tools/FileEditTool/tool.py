@@ -51,11 +51,11 @@ def make_file_edit_tools(
             read_tracker.record(fpath)
             syntax = _check_syntax(fpath, updated)
             verify = _run_verify(root, verify_cmd) if not syntax else ""
-            return f"Replaced {count} occurrences in {fpath}{syntax}{verify}"
+            return f"Replaced {count} occurrences in {fpath}{syntax}{verify} (file state is current in your context; no need to read_file back)"
         ctx, syntax = _apply_edit(fpath, target, replacement)
         read_tracker.record(fpath)
         verify = _run_verify(root, verify_cmd) if not syntax else ""
-        return f"Replaced 1 occurrence in {fpath}\n{ctx}{syntax}{verify}"
+        return f"Replaced 1 occurrence in {fpath}\n{ctx}{syntax}{verify}\n(file state is current in your context; no need to read_file back)"
 
     def multi_edit(edits: list[dict[str, str]], verify_cmd: str = "") -> str:
         """Apply multiple {path, target, replacement} edits in one tool call (+ optional verify_cmd)."""
@@ -73,7 +73,7 @@ def make_file_edit_tools(
                 any_syntax = True
             reports.append(f"Edited {p}:\n{ctx}{syntax}")
         verify = _run_verify(root, verify_cmd) if (verify_cmd and not any_syntax) else ""
-        return "\n\n".join(reports) + verify
+        return "\n\n".join(reports) + verify + "\n(file state is current in your context; no need to read_file back)"
 
     def apply_patch(path: str, diff_text: str, verify_cmd: str = "") -> str:
         """Apply a multi-hunk unified diff (`@@ -old +new @@`) to `path` atomically (+ optional verify_cmd)."""
@@ -132,7 +132,7 @@ def make_file_edit_tools(
         fpath.write_text(updated, encoding="utf-8")
         syntax = _check_syntax(fpath, updated)
         verify = _run_verify(root, verify_cmd) if (verify_cmd and not syntax) else ""
-        return f"Applied {applied} hunk(s) to {fpath}{syntax}{verify}"
+        return f"Applied {applied} hunk(s) to {fpath}{syntax}{verify} (file state is current in your context; no need to read_file back)"
 
     def _schema(props: dict[str, Any], req: list[str]) -> dict[str, Any]:
         return {"type": "object", "properties": props, "required": req}

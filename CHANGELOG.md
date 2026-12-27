@@ -2,6 +2,22 @@
 
 All notable changes to **ZeroHarness** (`zeroharness`) by **TrixSec** are documented in this file.
 
+## [0.4.7] - 2026-12-27
+
+### Fixed
+- **Atomic topic-file memory & auto-writable memory directory (`MemoryTool/tool.py`, `runtime.py`, `prompts.py`, `context.py`)**:
+  - `memory_write(name, description, memory_type, content, scope)` now atomically writes `<memory_dir>/<name>.md` with YAML frontmatter and upserts a single deduplicated index pointer in `MEMORY.md`.
+  - `memory_read` supports reading individual topic slugs and `memory_search` searches both `MEMORY.md` and topic files.
+  - Pre-creates `<storage>/memory/` and registers it as a writable root under `workspace-write` mode while surfacing its absolute path in runtime context.
+  - Aligned `DEFAULT_SYSTEM_PROMPT` with the atomic memory contract and removed em-dash punctuation priming from system prompts and tool reminders.
+- **Eliminated redundant read-back loops (`FileWriteTool/tool.py`, `FileEditTool/tool.py`, `MemoryTool/tool.py`)**:
+  - Appended read-back suppression confirmation to `write_file`, `edit_file`, `multi_edit`, `apply_patch`, and `memory_write` results.
+- **Stable multi-step prefix caching & durable thinking traces (`react.py`, `App.tsx`)**:
+  - Pinned loaded workspace `agent_instructions` across all steps of a run so prefix caching stays stable.
+  - Persisted durable `thinking.complete` events in SQLite and replayed thinking blocks on Web UI session load.
+- **Instant PyPI update detection (`update.py`)**:
+  - Switched update checks to the PEP 691 PyPI Simple API (`application/vnd.pypi.simple.v1+json`) with `/json` fallback, 60s cache TTL, and stale-CDN rejection when `latest < current`.
+
 ## [0.4.6] - 2026-12-27
 
 ### Fixed

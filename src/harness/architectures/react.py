@@ -213,10 +213,13 @@ class ReActArchitecture(Architecture):
                     workspace_root=ctx.workspace_root,
                 )
                 if ws_inj is not None:
-                    model_msgs.insert(
-                        1 if model_msgs and model_msgs[0].role == Role.SYSTEM else 0,
-                        Message(role=Role.USER, content=ws_inj["framed_text"]),
-                    )
+                    ctx.variables["_ws_instructions"] = ws_inj["framed_text"]
+            ws_framed = ctx.variables.get("_ws_instructions")
+            if ws_framed:
+                model_msgs.insert(
+                    1 if model_msgs and model_msgs[0].role == Role.SYSTEM else 0,
+                    Message(role=Role.USER, content=str(ws_framed)),
+                )
             if ctx.time_context is not None:
                 inj = await ctx.time_context.inject_and_emit(
                     event_bus=ctx.event_bus,
@@ -350,9 +353,10 @@ class ReActArchitecture(Architecture):
                 continue
             last_output = content
 
+            thinking_text = "".join(think_parts)
             msg_meta: dict[str, Any] = {}
-            if tool_calls and think_parts:
-                msg_meta["reasoning_content"] = "".join(think_parts)
+            if tool_calls and thinking_text:
+                msg_meta["reasoning_content"] = thinking_text
             assistant_msg = Message(role=Role.ASSISTANT, content=content, tool_calls=tool_calls, metadata=msg_meta)
             ctx.add_message(assistant_msg)
             if ctx.time_context is not None:
@@ -360,6 +364,8 @@ class ReActArchitecture(Architecture):
             if ctx.memory is not None:
                 ctx.memory.append_session_message(assistant_msg)
 
+            if thinking_text.strip():
+                await ctx.emit("thinking.complete", {"step": ctx.steps, "text": thinking_text}, durable=True)
             await ctx.emit("step.end", {"step": ctx.steps, "usage": step_usage.to_dict()}, durable=True)
 
             if not tool_calls:

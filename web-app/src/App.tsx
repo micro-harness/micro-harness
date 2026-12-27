@@ -888,6 +888,9 @@ export function App() {
             const q = String(d.question || '').trim();
             const opts = Array.isArray(d.options) ? d.options.map((o) => String(o)) : [];
             if (q) next.push({ id: nextId('q'), kind: 'question', question: q, options: opts });
+          } else if (ev.type === 'thinking.complete') {
+            const txt = String(d.text || '').trim();
+            if (txt) pendingSteps.push({ kind: 'thinking', text: txt });
           } else if (ev.type === 'step.end') {
             const usage = (d.usage || {}) as Record<string, number>;
             if (usage.input_tokens) setContextTokens(Number(usage.input_tokens));

@@ -17,8 +17,8 @@ from harness.tools.memory_tools import (
 )
 
 
-def test_version_is_0_4_6() -> None:
-    assert __version__ == "0.4.6"
+def test_version_is_0_4_7() -> None:
+    assert __version__ == "0.4.7"
 
 
 def test_typed_memory_write_and_validation(tmp_path: pathlib.Path) -> None:
@@ -79,3 +79,102 @@ def test_shell_workdir_and_ps_chain_and_ask_user_timeout(tmp_path: pathlib.Path)
 
     itools = {t.name: t for t in make_interaction_tools(event_bus=EventBus(), run_id="r1", agent_id="a1", session_id="s1")}
     assert itools["ask_user"].timeout_seconds >= 300.0
+
+
+def test_atomic_topic_memory_and_no_readback_hint(tmp_path: pathlib.Path) -> None:
+    tools = {t.name: t for t in make_memory_tools(tmp_path, workspace_root=tmp_path)}
+
+    res = asyncio.run(
+        tools["memory_write"].fn(
+            name="feedback-no-emdashes",
+            description="Never use em dashes in output across all sessions",
+            content="Never write em dashes.\n\n**Why:** User requested it.\n**How to apply:** Use hyphens or colons.",
+            memory_type="feedback",
+            scope="global",
+        )
+    )
+    assert "Saved memory (feedback)" in res
+    assert "no need to read_file back" in res
+    topic_file = tmp_path / "memory" / "feedback-no-emdashes.md"
+    idx_file = tmp_path / "memory" / "MEMORY.md"
+    assert topic_file.is_file()
+    assert idx_file.is_file()
+    topic_text = topic_file.read_text(encoding="utf-8")
+    assert "name: feedback-no-emdashes" in topic_text
+    assert "type: feedback" in topic_text
+    assert "**Why:**" in topic_text
+
+    # Upserting same slug must not duplicate index lines
+    asyncio.run(
+        tools["memory_write"].fn(
+            name="feedback-no-emdashes",
+            description="Updated hook without em dashes",
+            content="Updated rule body.",
+            memory_type="feedback",
+            scope="global",
+        )
+    )
+    idx_lines = [ln for ln in idx_file.read_text(encoding="utf-8").splitlines() if ln.strip()]
+    assert len(idx_lines) == 1
+    assert "— " not in idx_lines[0]
+    assert "Updated hook without em dashes" in idx_lines[0]
+
+    # memory_read by slug and memory_search across topic files
+    by_slug = asyncio.run(tools["memory_read"].fn(scope="global", name="feedback-no-emdashes"))
+    assert "Updated rule body." in by_slug
+    hits = asyncio.run(tools["memory_search"].fn(query="Updated rule body"))
+    assert "feedback-no-emdashes.md" in hits
+
+
+def test_prompt_no_emdashes_and_memory_dir_writable_and_thinking_persisted(tmp_path: pathlib.Path) -> None:
+    from harness import Agent, DEFAULT_SYSTEM_PROMPT, Runtime
+    from harness.core.types import ToolCall
+    from harness.providers.base import ModelChunk, ModelResponse
+    from harness.providers.mock import MockProvider
+
+    assert "\u2014" not in DEFAULT_SYSTEM_PROMPT
+
+    ws = tmp_path / "workspace"
+    ws.mkdir()
+    storage = tmp_path / "storage"
+    mem_target = str((storage / "memory" / "note.md").resolve())
+
+    class ThinkingMockProvider(MockProvider):
+        async def stream(self, messages, *, tools=None, temperature=None, max_tokens=None):
+            yield ModelChunk(thinking="Checking memory directory permissions.")
+            yield (
+                ModelChunk(
+                    tool_calls=[
+                        ToolCall(
+                            id="call_mem_write",
+                            name="write_file",
+                            arguments={"path": mem_target, "content": "saved directly\n"},
+                        )
+                    ]
+                )
+                if not self.calls
+                else ModelChunk(delta="Done.")
+            )
+            self.calls.append(list(messages))
+
+    async def _run() -> tuple[list, str]:
+        rt = Runtime(
+            storage=storage,
+            workspace_root=ws,
+            permission_mode="workspace-write",
+            enable_coding_tools=True,
+        )
+        agent = Agent(id="test-agent", model=ThinkingMockProvider())
+        res = await rt.run(agent, "save note", session_id="sess_mem_perm")
+        events = rt.memory.session_events(session_id="sess_mem_perm", limit=100) if rt.memory else []
+        rt.close()
+        return events, res.output
+
+    events, out = asyncio.run(_run())
+    assert out == "Done."
+    assert (storage / "memory" / "note.md").read_text(encoding="utf-8") == "saved directly\n"
+    thinking_events = [e for e in events if e.get("type") == "thinking.complete"]
+    assert len(thinking_events) >= 1
+    assert "Checking memory directory permissions." in thinking_events[0]["data"]["text"]
+    tool_results = [e for e in events if e.get("type") == "tool.result"]
+    assert any("no need to read_file back" in str(e["data"].get("content", "")) for e in tool_results)

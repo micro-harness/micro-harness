@@ -841,6 +841,14 @@ class Runtime:
         combined_ctx = "\n\n".join(p for p in (auto_mem, skills_catalog, lsp_reminder, *mcp_status) if p)
         pol = self.get_permission_policy(sid)
         settings_disposers = [pol.register_writable_root(d) for d in settings_mgr.additional_directories() if pathlib.Path(d).is_dir()]
+        mem_dir_path: pathlib.Path | None = None
+        if self._storage_path is not None:
+            mem_dir_path = (self._storage_path / "memory").resolve()
+            try:
+                mem_dir_path.mkdir(parents=True, exist_ok=True)
+                settings_disposers.append(pol.register_writable_root(mem_dir_path))
+            except OSError:
+                mem_dir_path = None
         settings_disposers.append(settings_mgr.build_hook_registry().attach(self.plugins))
         turn_idx = 0
         if self._memory_manager is not None:
@@ -894,6 +902,8 @@ class Runtime:
 
         if combined_ctx:
             ctx.variables["_auto_memory"] = combined_ctx
+        if mem_dir_path is not None:
+            ctx.variables["_memory_dir"] = str(mem_dir_path)
         from ..providers.transports import supported_efforts_for_model
 
         _eff = supported_efforts_for_model(str(agent.model))
@@ -934,6 +944,8 @@ class Runtime:
 
         if combined_ctx:
             ctx.variables["_auto_memory"] = combined_ctx
+        if mem_dir_path is not None:
+            ctx.variables["_memory_dir"] = str(mem_dir_path)
         from ..providers.transports import supported_efforts_for_model
 
         _eff = supported_efforts_for_model(str(agent.model))

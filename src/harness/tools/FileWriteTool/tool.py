@@ -29,7 +29,7 @@ def make_file_write_tools(
         read_tracker.record(target)
         syntax = _check_syntax(target, content)
         verify = _run_verify(root, verify_cmd) if not syntax else ""
-        return f"Wrote {len(content.encode('utf-8'))} bytes to {target}{syntax}{verify}"
+        return f"Wrote {len(content.encode('utf-8'))} bytes to {target}{syntax}{verify} (file state is current in your context; no need to read_file back)"
 
     return (
         ToolSpec(

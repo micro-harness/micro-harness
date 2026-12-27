@@ -164,6 +164,9 @@ class ExecutionContext:
             else:
                 env_lines.append(" - Shell: powershell")
         env_lines.append(f" - OS Version: {platform.system()} {platform.release()}")
+        mem_dir = self.variables.get("_memory_dir")
+        if mem_dir:
+            env_lines.append(f" - Persistent memory directory: {mem_dir} (already exists and is writable; index at {pathlib.Path(mem_dir) / 'MEMORY.md'})")
         sections.append({"name": "env", "text": "\n".join(env_lines)})
         if self.active_model_spec:
             sections.append({"name": "active_model", "text": f"You are powered by the model {self.active_model_spec}."})
@@ -175,7 +178,7 @@ class ExecutionContext:
                     "name": "deferred_tools",
                     "text": (
                         "The following deferred tools are now available via tool_search. "
-                        'Their schemas are NOT loaded — calling them directly will fail. Use tool_search with query "select:<name>[,<name>...]" to load tool schemas before calling them:\n'
+                        'Their schemas are NOT loaded; calling them directly will fail. Use tool_search with query "select:<name>[,<name>...]" to load tool schemas before calling them:\n'
                         + dlist
                     ),
                 }
