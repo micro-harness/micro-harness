@@ -205,31 +205,85 @@ class SubagentDelegator:
         role: str = "specialist",
         label: str = "",
         fork_context: bool = False,
+        team_name: str = "",
+        isolation: str = "",
+        model: str = "",
     ) -> SubagentHandle:
+        from .presets import build_fork_child_message, build_worktree_notice, is_in_fork_child, resolve_preset
+        from ..tools.deferred_tools import _TEAMS
+
+        is_fork = fork_context or role.strip().lower() == "fork"
+        if is_fork and _IN_CHILD_SUBAGENT.get():
+            raise RuntimeError("Recursive fork blocked: fork workers cannot spawn nested forks.")
+
         tid = new_id("sub")
         aid = f"sub_{role.lower().replace(' ', '_')[:20]}"
         sid = f"sess_{tid}"
         state = self.registry.spawn(agent_id=aid, role=role)
-        base_instructions = (
-            f"You are a focused {role} subagent. Complete the assigned task accurately and concisely. "
-            "Return exact facts and no filler, no emojis, no em dashes."
-        )
-        if self.soul_profile is not None:
+        preset = resolve_preset(role)
+        if preset is not None:
+            base_instructions = preset.system_prompt
+        else:
+            base_instructions = (
+                f"You are a focused {role} subagent. Complete the assigned task accurately and concisely. "
+                "Return exact facts and no filler."
+            )
+        if self.soul_profile is not None and preset is None:
             from ..core.soul import compose_system_prompt
 
             base_instructions = compose_system_prompt(base_instructions, self.soul_profile, role=role)
-        if fork_context and self._parent_session_id and getattr(self.runtime, "_memory_manager", None) is not None:
-            parent_msgs = self.runtime._memory_manager.recent_session_messages(session_id=self._parent_session_id, limit=16)
+
+        # Optional git worktree isolation
+        wt_path_str = ""
+        if (isolation or "").strip().lower() == "worktree" and getattr(self.runtime, "_workspace_root", None) is not None:
+            import subprocess
+            ws = self.runtime._workspace_root
+            wt_dir = ws / ".micro_harness_data" / "worktrees" / tid
+            wt_dir.parent.mkdir(parents=True, exist_ok=True)
+            proc = subprocess.run(
+                ["git", "worktree", "add", "-b", f"wt-{tid}", str(wt_dir), "HEAD"],
+                cwd=str(ws),
+                capture_output=True,
+                text=True,
+                timeout=20.0,
+                errors="replace",
+            )
+            if proc.returncode == 0:
+                wt_path_str = str(wt_dir)
+                base_instructions = f"{base_instructions}\n\n{build_worktree_notice(str(ws), wt_path_str)}"
+
+        # Optional team registration
+        clean_team = (team_name or "").strip()
+        if clean_team and clean_team in _TEAMS:
+            _TEAMS[clean_team].setdefault("members", []).append(
+                {"agent_id": aid, "task_id": tid, "role": role, "label": label or role, "active": True}
+            )
+
+        effective_task = task
+        if is_fork and self._parent_session_id and getattr(self.runtime, "_memory_manager", None) is not None:
+            parent_msgs = self.runtime._memory_manager.recent_session_messages(session_id=self._parent_session_id, limit=80)
+            if is_in_fork_child(parent_msgs):
+                raise RuntimeError("Recursive fork blocked: parent conversation is already a fork child.")
             if parent_msgs:
                 child_mem = self.runtime._memory_manager.scope(agent_id=aid, session_id=sid)
                 child_mem.ensure_session()
-                for pm in parent_msgs[-16:]:
+                for pm in parent_msgs[-80:]:
                     child_mem.append_session_message(pm)
+            effective_task = build_fork_child_message(task)
+
+        effective_tools = self.child_tools
+        if preset is not None and preset.disallowed_tools:
+            effective_tools = tuple(
+                t for t in self.child_tools if getattr(t, "name", "") not in preset.disallowed_tools
+            )
+
+        # Forks always inherit parent model (model override ignored per AgentTool spec)
+        chosen_model = self.default_model if (is_fork or not (model or "").strip()) else model.strip()
         child = Agent(
             id=aid,
-            model=self.default_model,
+            model=chosen_model,
             instructions=base_instructions,
-            tools=self.child_tools,
+            tools=effective_tools,
         )
         handle = SubagentHandle(
             task_id=tid,
@@ -246,7 +300,7 @@ class SubagentDelegator:
             tok = _IN_CHILD_SUBAGENT.set(True)
             try:
                 async with self._sem:
-                    res = await self.runtime.run(child, task, session_id=sid)
+                    res = await self.runtime.run(child, effective_task, session_id=sid)
                 handle.usage = res.usage.to_dict()
                 if res.status == RunStatus.COMPLETED:
                     handle.status = "completed"
@@ -263,6 +317,15 @@ class SubagentDelegator:
             finally:
                 _IN_CHILD_SUBAGENT.reset(tok)
                 handle.finished_at = time.perf_counter()
+                if clean_team and clean_team in _TEAMS:
+                    for m in _TEAMS[clean_team].get("members", []):
+                        if m.get("task_id") == tid:
+                            m["active"] = False
+                if wt_path_str and getattr(self.runtime, "_workspace_root", None) is not None:
+                    import subprocess
+                    st = subprocess.run(["git", "status", "--short"], cwd=wt_path_str, capture_output=True, text=True, timeout=5.0)
+                    if not st.stdout.strip():
+                        subprocess.run(["git", "worktree", "remove", wt_path_str], cwd=str(self.runtime._workspace_root), capture_output=True, timeout=10.0)
                 if handle.task_id not in self._delivered_ids:
                     self._pending_completions.append(handle)
                 await self._emit(
@@ -321,15 +384,26 @@ class SubagentDelegator:
             role: str = "specialist",
             label: str = "",
             fork_context: bool = False,
+            team_name: str = "",
+            isolation: str = "",
+            model: str = "",
         ) -> str:
-            """Launch a new background subagent to handle complex, independent multi-step tasks.
+            """Launch a new background subagent (`Explore` | `Plan` | `Verification` | `general-purpose` | `fork`) for independent multi-step tasks.
 
-            Reach for this when you have independent work to run in parallel or when answering would mean reading across several files.
-            Do the work yourself when it is a handful of tool calls or a lookup whose target you already know; when in doubt, don't spawn.
-            Brief it like a peer: state the goal, what you ruled out, and point at exact files. Set `fork_context=True` to inherit your conversation context.
-            Subagents run in the background; continue your own parallel work and use `wait_for_subagent` only when ready to combine results.
+            - Set `role="fork"` or `fork_context=True` to inherit full conversation context (model override is ignored for forks).
+            - Set `role="Explore"` or `role="Plan"` for read-only codebase research/architecture.
+            - Set `team_name` to join an active team created by `team_create`.
+            - Set `isolation="worktree"` to run inside a temporary git worktree (auto-cleaned if unchanged).
             """
-            h = await delegator.spawn(task, role=role, label=label, fork_context=fork_context)
+            h = await delegator.spawn(
+                task,
+                role=role,
+                label=label,
+                fork_context=fork_context,
+                team_name=team_name,
+                isolation=isolation,
+                model=model,
+            )
             return (
                 f"STARTED task_id={h.task_id} role={h.role} label={h.label} status=running. "
                 "Continue your own parallel task now, then call wait_for_subagent(task_id) when ready to combine results."

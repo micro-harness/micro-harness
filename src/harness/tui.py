@@ -125,7 +125,7 @@ class HarnessTUI:
         bar = "─" * 68
         lines = [
             s.cyan(bar),
-            f" {s.bold('micro-harness TUI')}  {s.dim('·')}  {s.green(self.model)}",
+            f" {s.bold('ZeroHarness TUI')}  {s.dim('·')}  {s.green(self.model)}",
             f" {s.dim('session:')} {self.session_id}  {s.dim('title:')} {self.session_title}",
             f" {s.dim('permission:')} {s.yellow(mode)}  {s.dim('mirage:')} {mirage_state}  {s.dim('tokens:')} {self.total_tokens}",
             s.dim(" Type a prompt, or /help for commands."),
@@ -363,9 +363,9 @@ def _load_local_env() -> None:
 
 def main(argv: list[str] | None = None) -> int:
     _load_local_env()
-    parser = argparse.ArgumentParser(prog="micro-harness-tui", description="Interactive TUI for testing micro-harness")
+    parser = argparse.ArgumentParser(prog="zeroharness-tui", description="Interactive TUI for ZeroHarness")
     parser.add_argument("--model", default="nvidia:qwen/qwen4-35b-a3b", help="Model spec (e.g. nvidia:qwen/qwen4-35b-a3b)")
-    parser.add_argument("--storage", default="./.micro_harness_data", help="Directory for persistent SQLite memory")
+    parser.add_argument("--storage", default="./.zeroharness_data", help="Directory for persistent SQLite memory")
     parser.add_argument("--workspace", default=None, help="Workspace root directory")
     parser.add_argument("--session", default=None, help="Session ID to resume or create")
     parser.add_argument("--permission", default="workspace-write", help="read-only | workspace-write | full-access")

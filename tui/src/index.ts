@@ -1,9 +1,9 @@
 #!/usr/bin/env node
-/** Production OpenCode-style TypeScript TUI for `micro-harness`. */
+/** Zero-dependency TypeScript TUI for ZeroHarness. */
 
 import { OpenCodeTUI } from './app.ts';
-import { HarnessClient } from './client.ts';
-import { theme } from './theme.ts';
+import { HarnessClient } from './network/client.ts';
+import { theme } from './render/theme.ts';
 
 function parseArgs(argv: string[]): { url: string; sessionId: string } {
   let url = 'http://127.0.0.1:8765';
@@ -23,7 +23,7 @@ async function main(): Promise<void> {
     const h = await client.health();
     if (!h.ok) throw new Error('Server reported unhealthy');
   } catch (err) {
-    console.error(theme.red(`Cannot connect to micro-harness server at ${opts.url}: ${String(err)}`));
+    console.error(theme.red(`Cannot connect to ZeroHarness server at ${opts.url}: ${String(err)}`));
     console.error(theme.dim('Start it first: python -m harness.server --model nvidia:qwen/qwen4-35b-a3b --coding-tools'));
     process.exit(1);
   }

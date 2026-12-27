@@ -1,13 +1,14 @@
 [build-system]
-requires = ["setuptools>=68"]
+requires = ["setuptools>=77.0.3"]
 build-backend = "setuptools.build_meta"
 
 [project]
-name = "microharness"
-version = "0.3.1"
-description = "Developer Experimental Preview: ultra-lightweight, zero-dependency Python agent runtime with 225+ built-in providers, L0-L4 SQLite memory, non-blocking swarm delegation, hot-reload extensibility, Mirage image pipeline, SSE streaming, and a zero-dep TypeScript TUI."
+name = "zeroharness"
+version = "0.4.0"
+description = "ZeroHarness: ultra-lightweight, zero-dependency Python agent runtime with 225+ built-in providers, OAuth logins, grounded SQLite memory, live WebSocket browser, workspace file explorer & editor, non-blocking swarm delegation, SSE streaming, React Web UI, and zero-dep TypeScript TUI."
 readme = "README.md"
-license = { file = "LICENSE" }
+license = "MIT"
+license-files = ["LICENSE"]
 requires-python = ">=3.11"
 authors = [
     { name = "TrixSec" },
@@ -27,7 +28,6 @@ keywords = [
 classifiers = [
     "Development Status :: 3 - Alpha",
     "Intended Audience :: Developers",
-    "License :: OSI Approved :: MIT License",
     "Programming Language :: Python :: 3",
     "Programming Language :: Python :: 3.11",
     "Programming Language :: Python :: 3.12",
@@ -39,10 +39,10 @@ classifiers = [
 dependencies = []
 
 [project.urls]
-Homepage = "https://github.com/micro-harness/micro-harness"
-Repository = "https://github.com/micro-harness/micro-harness"
-Documentation = "https://github.com/micro-harness/micro-harness/blob/main/REFERENCE.md"
-Issues = "https://github.com/micro-harness/micro-harness/issues"
+Homepage = "https://github.com/zeroharness-ai/zeroharness"
+Repository = "https://github.com/zeroharness-ai/zeroharness"
+Documentation = "https://github.com/zeroharness-ai/zeroharness/blob/main/REFERENCE.md"
+Issues = "https://github.com/zeroharness-ai/zeroharness/issues"
 
 [project.optional-dependencies]
 httpx = ["httpx>=0.27"]
@@ -67,14 +67,16 @@ all = [
 ]
 
 [project.scripts]
-micro-harness = "harness.cli:main"
-micro-harness-server = "harness.server:main"
-micro-harness-tui = "harness.tui:main"
+zeroharness = "harness.cli:main"
+zeroharness-web = "harness.web:main"
+zeroharness-server = "harness.server:main"
+zeroharness-tui = "harness.tui:main"
 
 [tool.setuptools.packages.find]
 where = ["src"]
 
 [tool.setuptools.package-data]
+"harness" = ["web_dist/*", "web_dist/**/*"]
 "harness.providers" = ["catalog.json"]
 
 [tool.pytest.ini_options]

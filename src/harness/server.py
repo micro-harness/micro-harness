@@ -1,28 +1,33 @@
 # Copyright (c) 2026 TrixSec
 # Licensed under the MIT License. See LICENSE file for details.
-# File: harness/server.py - CLI launcher for the `micro-harness` SSE/REST backend server.
+# File: harness/server.py - CLI launcher for the ZeroHarness SSE/REST/Web UI backend server.
 
-"""CLI launcher for the `micro-harness` SSE/REST backend server.
+"""CLI launcher for the ZeroHarness SSE/REST/Web UI backend server.
 
 Usage:
-    $env:PYTHONPATH="src"
-    python -m harness.server --model nvidia:qwen/qwen4-35b-a3b --port 8765 --coding-tools
+    zeroharness-server --port 8765 --coding-tools
+    zeroharness-server --open              # start server + open Web UI in browser
+    zeroharness web                        # one-command Web UI launcher
 """
 
 from __future__ import annotations
 
 import argparse
 import asyncio
+import errno
 import os
 import pathlib
+import socket
+import threading
+import time
+import webbrowser
 
 from .core.agent import Agent
-from .core.compaction import ContextCompactor
 from .core.credentials import _read_dotenv
 from .core.prompts import DEFAULT_SYSTEM_PROMPT
 from .core.runtime import Runtime
-from .core.soul import compose_system_prompt, load_soul
 from .core.types import Budget
+from .streaming.routes.static import resolve_web_dist_dir
 from .streaming.server import SSEServer
 
 
@@ -30,6 +35,63 @@ def _load_local_env() -> None:
     for candidate in (pathlib.Path.cwd() / ".env", pathlib.Path(__file__).resolve().parents[2] / ".env"):
         for k, v in _read_dotenv(candidate).items():
             os.environ.setdefault(k, v)
+
+
+def _pick_available_port(host: str, preferred_port: int, *, strict: bool = False, max_scan: int = 20) -> int:
+    """Return `preferred_port` if free, otherwise scan upward up to `max_scan` ports."""
+    if preferred_port == 0 or strict:
+        return preferred_port
+    for offset in range(max_scan + 1):
+        candidate = preferred_port + offset
+        with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
+            try:
+                s.bind((host, candidate))
+                return candidate
+            except OSError as exc:
+                if exc.errno in (errno.EADDRINUSE, 10048, 10013):
+                    continue
+                return preferred_port
+    return preferred_port
+
+
+def open_browser_soon(url: str, delay_seconds: float = 0.25) -> None:
+    """Open `url` in the user's default browser on a daemon thread after a brief startup delay."""
+
+    def _runner() -> None:
+        if delay_seconds > 0:
+            time.sleep(delay_seconds)
+        try:
+            webbrowser.open(url, new=2)
+        except Exception:
+            pass
+
+    threading.Thread(target=_runner, name="mh-open-browser", daemon=True).start()
+
+
+def build_server_arg_parser(
+    *,
+    prog: str = "zeroharness-server",
+    description: str = "SSE/REST backend & Web UI server for ZeroHarness",
+    default_open: bool = False,
+) -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(prog=prog, description=description)
+    parser.add_argument("--host", default="127.0.0.1")
+    parser.add_argument("--port", type=int, default=8765)
+    parser.add_argument("--strict-port", action="store_true", help="Fail instead of picking the next free port if --port is in use")
+    parser.add_argument("--model", default=None)
+    parser.add_argument("--storage", default="./.zeroharness_data")
+    parser.add_argument("--workspace", default=None)
+    parser.add_argument("--permission", default="workspace-write")
+    parser.add_argument("--coding-tools", action=argparse.BooleanOptionalAction, default=True)
+    parser.add_argument("--mirage", action="store_true")
+    parser.add_argument("--web-dist", default=None, help="Path to built Web UI dist/ directory")
+    parser.add_argument(
+        "--open",
+        action=argparse.BooleanOptionalAction,
+        default=default_open,
+        help="Automatically open the Web UI in your default browser",
+    )
+    return parser
 
 
 async def _serve(args: argparse.Namespace) -> int:
@@ -44,8 +106,12 @@ async def _serve(args: argparse.Namespace) -> int:
             saved = {}
 
     chosen_model = args.model or str(saved.get("model") or "nvidia:nvidia/nemotron-3.5-super-vl-120b-a12b")
-    chosen_workspace = args.workspace or (str(saved["workspace_root"]) if saved.get("workspace_root") and pathlib.Path(str(saved["workspace_root"])).is_dir() else None)
-    genui_enabled = bool(saved.get("genui_enabled", True))
+    chosen_workspace = args.workspace or (
+        str(saved["workspace_root"])
+        if saved.get("workspace_root") and pathlib.Path(str(saved["workspace_root"])).is_dir()
+        else None
+    )
+    genui_enabled = bool(saved.get("genui_enabled", False))
     mirage_enabled = bool(args.mirage or saved.get("mirage_enabled", False))
     time_context = bool(saved.get("time_context", False))
 
@@ -67,17 +133,30 @@ async def _serve(args: argparse.Namespace) -> int:
         repeat_guard=True,
         mirage_enabled=mirage_enabled,
     )
-    instructions = DEFAULT_SYSTEM_PROMPT
     agent = Agent(
         id="server",
         model=chosen_model,
-        instructions=instructions,
+        instructions=DEFAULT_SYSTEM_PROMPT,
         budget=Budget(max_steps=500, max_tokens=None),
     )
-    srv = SSEServer(rt, host=args.host, port=args.port, default_agent=agent)
+    chosen_port = _pick_available_port(args.host, int(args.port), strict=bool(getattr(args, "strict_port", False)))
+    if chosen_port != int(args.port) and int(args.port) != 0:
+        print(f"Port {args.port} is busy — switching to http://{args.host}:{chosen_port}", flush=True)
+
+    web_dist = resolve_web_dist_dir(getattr(args, "web_dist", None))
+    srv = SSEServer(rt, host=args.host, port=chosen_port, default_agent=agent, web_dist=web_dist)
     host, port = await srv.start()
     await rt.automations.start(rt, agent=agent)
-    print(f"micro-harness server listening on http://{host}:{port} (model={chosen_model})", flush=True)
+
+    browse_host = "127.0.0.1" if host in ("0.0.0.0", "::", "") else host
+    url = f"http://{browse_host}:{port}"
+    ui_note = f" | Web UI ready at {url}" if srv.web_dist is not None else ""
+    print(f"ZeroHarness server listening on {url} (model={chosen_model}){ui_note}", flush=True)
+    if getattr(args, "open", False):
+        if srv.web_dist is None:
+            print("Note: Web UI bundle not found; opening API server URL anyway.", flush=True)
+        open_browser_soon(url)
+
     try:
         await asyncio.Event().wait()
     except (KeyboardInterrupt, asyncio.CancelledError):
@@ -91,15 +170,7 @@ async def _serve(args: argparse.Namespace) -> int:
 
 def main(argv: list[str] | None = None) -> int:
     _load_local_env()
-    parser = argparse.ArgumentParser(prog="micro-harness-server", description="SSE/REST backend for Web UIs and TypeScript TUI")
-    parser.add_argument("--host", default="127.0.0.1")
-    parser.add_argument("--port", type=int, default=8765)
-    parser.add_argument("--model", default=None)
-    parser.add_argument("--storage", default="./.micro_harness_data")
-    parser.add_argument("--workspace", default=None)
-    parser.add_argument("--permission", default="workspace-write")
-    parser.add_argument("--coding-tools", action=argparse.BooleanOptionalAction, default=True)
-    parser.add_argument("--mirage", action="store_true")
+    parser = build_server_arg_parser()
     args = parser.parse_args(argv)
     return asyncio.run(_serve(args))
 

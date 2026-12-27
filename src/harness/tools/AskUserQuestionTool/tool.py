@@ -1,0 +1,372 @@
+# Copyright (c) 2026 TrixSec
+# Licensed under the MIT License. See LICENSE file for details.
+# File: harness/tools/interaction.py - Structured AskUserQuestion tool (`ui.question` events).
+
+"""Structured `ask_user` (AskUserQuestion) tool emitting `ui.question` over SSE and waiting for user answers."""
+
+from __future__ import annotations
+
+import asyncio
+import json
+import uuid
+from typing import Any
+
+from ...core.events import EventBus
+from ...core.types import StreamEvent
+from ..base import ToolSpec
+
+_PENDING_QUESTIONS: dict[str, tuple[str, asyncio.Future[dict[str, Any]]]] = {}
+_INTERACTIVE_MODE: bool = False
+
+ASK_USER_QUESTION_TOOL_DESCRIPTION = """\
+Use this tool when you need to ask the user questions during execution. This allows you to:
+1. Gather user preferences or requirements
+2. Clarify ambiguous instructions
+3. Get decisions on implementation choices as you work
+4. Offer choices to the user about what direction to take.
+
+Usage notes:
+- Users will always be able to select "Other" to provide custom text input
+- Use multiSelect: true to allow multiple answers to be selected for a question
+- If you recommend a specific option, make that the first option in the list and add "(Recommended)" at the end of the label
+
+Plan mode note: In plan mode, use this tool to clarify requirements or choose between approaches BEFORE finalizing your plan. Do NOT use this tool to ask "Is my plan ready?" or "Should I proceed?" - use exit_plan_mode for plan approval. IMPORTANT: Do not reference "the plan" in your questions because the user cannot see the plan in the UI until you call exit_plan_mode."""
+
+
+def set_interactive_question_mode(enabled: bool) -> None:
+    """Enable blocking wait for `ask_user` when an interactive UI/server is attached."""
+    global _INTERACTIVE_MODE
+    _INTERACTIVE_MODE = bool(enabled)
+
+
+def resolve_pending_question(question_id: str, answer: dict[str, Any]) -> bool:
+    """Resolve a waiting `ask_user` call with the user's answer."""
+    entry = _PENDING_QUESTIONS.pop(question_id, None)
+    if entry is None:
+        return False
+    _rid, fut = entry
+    if not fut.done():
+        fut.set_result(answer)
+        return True
+    return False
+
+
+def cancel_pending_questions_for_run(run_id: str) -> int:
+    """Abort any waiting `ask_user` calls belonging to `run_id`."""
+    cancelled = 0
+    for qid, (rid, fut) in list(_PENDING_QUESTIONS.items()):
+        if rid == run_id:
+            _PENDING_QUESTIONS.pop(qid, None)
+            if not fut.done():
+                fut.set_result({"skipped": True, "aborted": True})
+                cancelled += 1
+    return cancelled
+
+
+def _normalize_questions(
+    *,
+    questions: list[dict[str, Any]] | str | None = None,
+    question: str = "",
+    options_json: str = "[]",
+    header: str = "",
+    multi_select: bool = False,
+) -> tuple[list[dict[str, Any]], str | None]:
+    """Validate and normalize 1-4 structured questions (with backwards-compatible single-question fallback)."""
+    raw_list: list[Any] = []
+    if questions is not None:
+        if isinstance(questions, str):
+            try:
+                parsed = json.loads(questions)
+                raw_list = parsed if isinstance(parsed, list) else []
+            except Exception as exc:
+                return [], f"ERROR: invalid questions JSON: {exc}"
+        elif isinstance(questions, list):
+            raw_list = questions
+
+    if not raw_list and (question or "").strip():
+        opts: list[dict[str, Any]] = []
+        if options_json and options_json.strip():
+            try:
+                parsed_opts = json.loads(options_json)
+                if isinstance(parsed_opts, list):
+                    for item in parsed_opts[:8]:
+                        if isinstance(item, dict):
+                            lbl = str(item.get("label") or "").strip()
+                            if lbl:
+                                opt_obj: dict[str, Any] = {
+                                    "label": lbl,
+                                    "description": str(item.get("description") or "").strip(),
+                                }
+                                if item.get("preview"):
+                                    opt_obj["preview"] = str(item["preview"])
+                                opts.append(opt_obj)
+                        else:
+                            lbl = str(item).strip()
+                            if lbl:
+                                opts.append({"label": lbl, "description": ""})
+            except Exception as exc:
+                return [], f"ERROR: invalid options_json: {exc}"
+        raw_list = [
+            {
+                "question": question.strip(),
+                "header": (header or "Question").strip()[:12],
+                "options": opts,
+                "multiSelect": bool(multi_select),
+            }
+        ]
+
+    if not raw_list:
+        return [], "ERROR: must provide 1-4 questions."
+    if len(raw_list) > 4:
+        raw_list = raw_list[:4]
+
+    normalized: list[dict[str, Any]] = []
+    seen_questions: set[str] = set()
+    for idx, item in enumerate(raw_list):
+        if not isinstance(item, dict):
+            return [], f"ERROR: question[{idx}] must be an object."
+        q_text = str(item.get("question") or "").strip()
+        if not q_text:
+            return [], f"ERROR: question[{idx}].question must be non-empty."
+        if q_text in seen_questions:
+            return [], "ERROR: Question texts must be unique, option labels must be unique within each question."
+        seen_questions.add(q_text)
+
+        hdr = str(item.get("header") or "Question").strip()[:12] or "Question"
+        ms = bool(item.get("multiSelect", item.get("multi_select", False)))
+        raw_opts = item.get("options") or []
+        norm_opts: list[dict[str, Any]] = []
+        seen_labels: set[str] = set()
+        if isinstance(raw_opts, list):
+            for opt in raw_opts[:6]:
+                if isinstance(opt, dict):
+                    lbl = str(opt.get("label") or "").strip()
+                    desc = str(opt.get("description") or "").strip()
+                    prev = opt.get("preview")
+                else:
+                    lbl = str(opt).strip()
+                    desc = ""
+                    prev = None
+                if not lbl:
+                    continue
+                if lbl in seen_labels:
+                    return [], "ERROR: Question texts must be unique, option labels must be unique within each question."
+                seen_labels.add(lbl)
+                entry: dict[str, Any] = {"label": lbl, "description": desc}
+                if prev is not None and str(prev):
+                    entry["preview"] = str(prev)
+                norm_opts.append(entry)
+
+        normalized.append(
+            {
+                "question": q_text,
+                "header": hdr,
+                "options": norm_opts,
+                "multiSelect": ms,
+            }
+        )
+
+    return normalized, None
+
+
+def format_answers_for_model(
+    questions: list[dict[str, Any]],
+    ans: dict[str, Any],
+) -> str:
+    """Format settled answers into the exact AskUserQuestion tool_result text."""
+    if ans.get("skipped") or ans.get("aborted"):
+        if ans.get("reason"):
+            return f"User declined to answer questions ({ans['reason']})."
+        return "User declined to answer questions."
+
+    answers_map: dict[str, str] = {}
+    raw_answers = ans.get("answers")
+    if isinstance(raw_answers, dict) and raw_answers:
+        for k, v in raw_answers.items():
+            if str(k).strip() and str(v).strip():
+                answers_map[str(k).strip()] = str(v).strip()
+    else:
+        # Legacy single-question {selected, custom} payload
+        parts: list[str] = []
+        sel = ans.get("selected")
+        if isinstance(sel, list):
+            parts.extend(str(x).strip() for x in sel if str(x).strip())
+        cust = str(ans.get("custom") or "").strip()
+        if cust:
+            parts.append(cust)
+        if parts and questions:
+            answers_map[questions[0]["question"]] = ", ".join(parts)
+
+    if not answers_map:
+        return "User declined to answer questions."
+
+    annotations = ans.get("annotations") if isinstance(ans.get("annotations"), dict) else {}
+    rendered_parts: list[str] = []
+    for q_text, answer_val in answers_map.items():
+        seg = [f'"{q_text}"="{answer_val}"']
+        ann = annotations.get(q_text)
+        if isinstance(ann, dict):
+            if ann.get("preview"):
+                seg.append(f"selected preview:\n{ann['preview']}")
+            if ann.get("notes"):
+                seg.append(f"user notes: {ann['notes']}")
+        rendered_parts.append(" ".join(seg))
+
+    return (
+        f"User has answered your questions: {', '.join(rendered_parts)}. "
+        "You can now continue with the user's answers in mind."
+    )
+
+
+def make_interaction_tools(
+    *,
+    event_bus: EventBus,
+    run_id: str,
+    agent_id: str,
+    session_id: str,
+    wait_for_answer: bool | None = None,
+    timeout_s: float = 300.0,
+) -> tuple[ToolSpec, ...]:
+    """Expose `ask_user` (AskUserQuestion) for structured multi-question / MCQ + Other user prompts."""
+
+    async def ask_user(
+        questions: list[dict[str, Any]] | str | None = None,
+        question: str = "",
+        options_json: str = "[]",
+        header: str = "",
+        multi_select: bool = False,
+    ) -> str:
+        """Ask the user 1-4 structured multiple-choice questions (with automatic Other custom input)."""
+        norm_questions, err = _normalize_questions(
+            questions=questions,
+            question=question,
+            options_json=options_json,
+            header=header,
+            multi_select=multi_select,
+        )
+        if err is not None:
+            return err
+
+        primary = norm_questions[0]
+        flat_labels = [o["label"] for o in primary["options"]]
+        qid = f"q_{uuid.uuid4().hex[:10]}"
+
+        await event_bus.emit(
+            StreamEvent(
+                type="ui.question",
+                run_id=run_id,
+                agent_id=agent_id,
+                session_id=session_id,
+                data={
+                    "question_id": qid,
+                    "questions": norm_questions,
+                    # Legacy flat fields for single-question TUI / listeners
+                    "question": primary["question"],
+                    "options": flat_labels,
+                    "header": primary["header"],
+                    "multi_select": bool(primary["multiSelect"]),
+                },
+                durable=True,
+            )
+        )
+
+        should_wait = _INTERACTIVE_MODE if wait_for_answer is None else bool(wait_for_answer)
+        if not should_wait:
+            return json.dumps(
+                {
+                    "asked": True,
+                    "question_id": qid,
+                    "questions": norm_questions,
+                    "question": primary["question"],
+                    "options": flat_labels,
+                }
+            )
+
+        loop = asyncio.get_running_loop()
+        fut: asyncio.Future[dict[str, Any]] = loop.create_future()
+        _PENDING_QUESTIONS[qid] = (run_id, fut)
+        try:
+            ans = await asyncio.wait_for(fut, timeout=timeout_s)
+        except asyncio.TimeoutError:
+            ans = {"skipped": True, "reason": "timed out waiting for user answer"}
+        finally:
+            _PENDING_QUESTIONS.pop(qid, None)
+
+        await event_bus.emit(
+            StreamEvent(
+                type="ui.question.settled",
+                run_id=run_id,
+                agent_id=agent_id,
+                session_id=session_id,
+                data={"question_id": qid, "questions": norm_questions, **ans},
+                durable=True,
+            )
+        )
+        return format_answers_for_model(norm_questions, ans)
+
+    return (
+        ToolSpec(
+            name="ask_user",
+            fn=ask_user,
+            description=ASK_USER_QUESTION_TOOL_DESCRIPTION,
+            parameters={
+                "type": "object",
+                "properties": {
+                    "questions": {
+                        "type": "array",
+                        "description": "Questions to ask the user (1-4 questions).",
+                        "minItems": 1,
+                        "maxItems": 4,
+                        "items": {
+                            "type": "object",
+                            "properties": {
+                                "question": {
+                                    "type": "string",
+                                    "description": "The complete question to ask the user. Clear, specific, ends with '?'.",
+                                },
+                                "header": {
+                                    "type": "string",
+                                    "description": "Very short label displayed as a chip/tag (max 12 chars), e.g. 'Auth method', 'Library', 'Approach'.",
+                                },
+                                "options": {
+                                    "type": "array",
+                                    "description": "2-4 distinct choices. Do NOT add an 'Other' option — it is provided automatically.",
+                                    "minItems": 2,
+                                    "maxItems": 4,
+                                    "items": {
+                                        "type": "object",
+                                        "properties": {
+                                            "label": {
+                                                "type": "string",
+                                                "description": "Concise choice text (1-5 words). Add '(Recommended)' at end if recommended.",
+                                            },
+                                            "description": {
+                                                "type": "string",
+                                                "description": "Explanation of what this option means or trade-offs.",
+                                            },
+                                            "preview": {
+                                                "type": "string",
+                                                "description": "Optional preview snippet/mockup for single-select comparisons.",
+                                            },
+                                        },
+                                        "required": ["label", "description"],
+                                    },
+                                },
+                                "multiSelect": {
+                                    "type": "boolean",
+                                    "description": "Allow multiple selections. Defaults to false.",
+                                    "default": False,
+                                },
+                            },
+                            "required": ["question", "header", "options", "multiSelect"],
+                        },
+                    },
+                },
+                "required": ["questions"],
+            },
+            timeout_seconds=max(30.0, timeout_s + 10.0),
+            access="read",
+            # CRITICAL: requires user interaction — NEVER pre-execute while LLM is still streaming!
+            is_concurrency_safe=False,
+        ),
+    )

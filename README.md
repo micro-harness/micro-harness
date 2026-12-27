@@ -1,26 +1,33 @@
 <p align="center">
-  <img src="assets/logo.svg" alt="Micro Harness" width="540" />
+  <img src="assets/logo.svg" alt="ZeroHarness" width="540" />
 </p>
 
-# microharness v0.3.1 - Developer Preview
+# ZeroHarness v0.4.0 - Developer Preview
 
-> **WARNING - Developer Preview (Breaking Changes Possible):** `microharness` (`v0.3.1`) is an active release focused on the **zero-dependency Python agent runtime** and **zero-dependency TypeScript TUI**. Public Python APIs, REST/SSE event schemas, SQLite storage layout, tool signatures, and CLI flags may evolve before `v1.0.0`.
+> **WARNING - Developer Preview (Breaking Changes Possible):** `zeroharness` (`v0.4.0`) ships the **zero-dependency Python agent runtime**, **Vanta Black React Web UI**, and **zero-dependency TypeScript TUI**. Public Python APIs, REST/SSE/WebSocket event schemas, SQLite storage layout, tool signatures, and CLI flags may evolve before `v1.0.0`.
 
-Ultra-lightweight, zero-dependency Python agent runtime by **TrixSec** with 225+ built-in providers, grounded non-hallucinating `MEMORY.md`, deferred `tool_search`, headless CDP browser automation, blocking `ask_user` prompts, non-blocking swarm delegation with live steering, idle session recaps, per-model effort tiers, Mirage image perception, SSE/REST streaming, and a zero-dependency TypeScript TUI.
+Ultra-lightweight, zero-dependency Python agent runtime by **TrixSec** with 225+ built-in providers + OAuth logins, Vanta Black Web UI with live WebSocket CDP browser & workspace file explorer/editor, grounded non-hallucinating `MEMORY.md`, deferred `tool_search`, blocking `ask_user` prompts, non-blocking swarm delegation with live steering, idle session recaps, per-model effort tiers, Mirage image perception, Intelligent UI, SSE/REST streaming, and a zero-dependency TypeScript TUI.
 
+[![PyPI](https://img.shields.io/pypi/v/zeroharness.svg)](https://pypi.org/project/zeroharness/)
 [![Python](https://img.shields.io/badge/python-3.11%2B-blue.svg)](https://www.python.org/)
 [![Dependencies](https://img.shields.io/badge/runtime%20deps-0-brightgreen.svg)](#minimum-and-peak-system-requirements)
-[![Version: v0.3.1](https://img.shields.io/badge/version-v0.3.1-purple.svg)](pyproject.toml)
 [![License: MIT](https://img.shields.io/badge/license-MIT-yellow.svg)](LICENSE)
-[![Stars](https://img.shields.io/github/stars/micro-harness/micro-harness?style=social)](https://github.com/micro-harness/micro-harness)
-[![Views](https://hits.sh/github.com/micro-harness/micro-harness.svg?label=views&color=555555)](https://hits.sh/github.com/micro-harness/micro-harness/)
+[![Stars](https://img.shields.io/github/stars/zeroharness-ai/zeroharness?style=social)](https://github.com/zeroharness-ai/zeroharness)
+[![Views](https://hits.sh/github.com/zeroharness-ai/zeroharness.svg?label=views&color=555555)](https://hits.sh/github.com/zeroharness-ai/zeroharness/)
+
+<p align="left">
+  <a href="https://pypi.org/project/zeroharness/"><img src="https://img.shields.io/pypi/dm/zeroharness?style=for-the-badge&logo=pypi&logoColor=white&color=orange" alt="PyPI Downloads"></a>
+</p>
 
 ---
 
 ## Highlights
 
-- **Zero required dependencies**: Pure Python stdlib core (`dependencies = []`). Node.js `22+` optional for the zero-`node_modules` TypeScript TUI.
-- **225 built-in providers / 1,708 models**: Lazy `O(1)` catalog loader with OpenAI-compatible, native Anthropic (3-breakpoint ephemeral prompt caching), and native Google transports, plus per-model reasoning effort tiers (`off`, `low`, `medium`, `high`, `xhigh`, `max`).
+- **Zero required dependencies**: Pure Python stdlib core (`dependencies = []`). Node.js `22+` optional for the zero-`node_modules` TypeScript TUI or React Web UI (`web-app/`).
+- **Vanta Black Web UI (v0.4.0)**: Full-screen flowing dot-field canvas, lazy-loaded code-split bundles, unified Providers modal (OAuth for GitHub Copilot & OpenAI / ChatGPT Codex + 225+ cloud keys + custom OpenAI-compatible endpoints), full session management (pin, rename, fork, export, archive, delete), Intelligent UI rendering, and native OS file explorer workspace picker.
+- **Real-time WebSocket Live Browser (`/browser/ws`)**: Zero-dependency full-duplex CDP screencast streaming raw JPEG frames to a GPU-decoded `ImageBitmap` canvas with `TCP_NODELAY`, hover/drag/scroll/clipboard shortcuts, and one-click **Send to chat** screenshot capture.
+- **Workspace File Explorer, Viewer & Live Editor (`/files/*`)**: Collapsible workspace tree, recursive search, Markdown renderer (frontmatter pills, GFM tables, KaTeX, syntax-highlighted code fences), syntax-highlighted code viewer with in-file find, live split/source editor (`Ctrl+S` save), and automatic `file.changed` sync on agent edits.
+- **225+ built-in providers & OAuth**: Lazy `O(1)` catalog loader with OpenAI-compatible, OpenAI Codex Responses (`summary: "detailed"`), native Anthropic (3-breakpoint ephemeral prompt caching), and native Google transports, plus model-accurate reasoning effort tiers (`resolve_model_efforts` with live API metadata precedence).
 - **Deferred tool discovery (`tool_search`)**: Core file, shell, search, and interaction tools load immediately while 18+ extended tools (`web_fetch`, `web_search`, `browser`, `lsp_*`, `task_*`, `team_*`, `send_message`, `monitor`, `config_manage`, `schedule_wakeup`, MCP resources, etc.) stay deferred until requested—keeping Turn 1 context lean.
 - **Grounded, non-hallucinating `MEMORY.md` (v0.3.0)**: Dual-scope (`global` + `workspace`) typed Markdown notes (`user`, `feedback`, `project`, `reference`) with staleness tagging, bounded truncation, and zero speculative user-profile hallucination.
 - **Zero-dependency headless browser (`browser`)**: Built-in Chrome/Edge CDP driver with `@e1` accessibility snapshot refs, `click`, `fill`, `screenshot`, and JS evaluation.
@@ -39,26 +46,28 @@ Ultra-lightweight, zero-dependency Python agent runtime by **TrixSec** with 225+
 flowchart TB
     subgraph Clients["Clients & Interfaces"]
         Py["Python SDK"]
+        Web["Vanta Black React Web UI"]
         TUI["TypeScript TUI (Zero Deps)"]
-        Web["Web UI / SSE Clients"]
+        SSE["REST / SSE / WS Clients"]
     end
 
-    subgraph Server["SSEServer (REST + SSE)"]
-        API["16 REST Routes + /events + /runs/stream"]
+    subgraph Server["SSEServer (REST + SSE + WebSocket)"]
+        API["Modular Routes: files, browser, providers, sessions"]
+        Guard["Localhost Origin/Host Guard + Optional Bearer Auth"]
         CustomRoutes["Hot-Plugged Custom Routes"]
     end
 
-    subgraph Kernel["microharness Execution Kernel"]
+    subgraph Kernel["ZeroHarness Execution Kernel"]
         RT["Runtime & Lifecycle"]
         EB["EventBus (seq, replay, durable sink)"]
         PH["PluginHost (agent/pre-step, tools/execute)"]
-        Loop["ReAct Execution Loop"]
-        Tools["ToolRegistry (20 built-in + custom)"]
+        Loop["ReAct Execution Loop (Streaming Pre-Exec)"]
+        Tools["ToolRegistry (Modular Per-Tool Packages + ToolSearch)"]
     end
 
     subgraph Subsystems["Modular Subsystems"]
-        Mem["Grounded MEMORY.md + SQLite Session Store"]
-        Swarm["Swarm & SubagentDelegator (Live Steering)"]
+        Mem["Grounded MEMORY.md + Session Memory + Auto-Dream"]
+        Swarm["Swarm & SubagentDelegator (Fork, Presets, Teams)"]
         Mirage["Mirage Image Pipeline (SHA-256 Cache)"]
         Ext["ExtensionManager (Plugins, Skills & MCPs)"]
         Hot["HotReloader (Live Modules, Tools, Routes)"]
@@ -67,14 +76,14 @@ flowchart TB
     end
 
     subgraph Providers["Model Catalog (225 Providers / 1,708 Models)"]
-        OAI["OpenAI-Compat"]
-        ANT["Anthropic Native"]
+        OAI["OpenAI-Compat (Keep-Alive Pool)"]
+        ANT["Anthropic Native (3-Breakpoint Cache)"]
         GGL["Google Native"]
     end
 
     Py --> RT
     TUI <--> API
-    Web <--> API
+    SSE <--> API
     API --> RT
     CustomRoutes --> Hot
     RT --> EB
@@ -93,10 +102,75 @@ flowchart TB
     Loop --> GGL
 ```
 
+### Repository & Modular Tool Layout
+
+Every built-in tool family is isolated in its own directory under `src/harness/tools/` (with backwards-compatible top-level facades so existing imports and KV-cache tool registration order remain unchanged). See [src/harness/tools/README.md](src/harness/tools/README.md) for the full map.
+
+```text
+zeroharness/
+├── docs/                  # Cookbook, benchmark history & reports, release notes
+│   ├── cookbook.md
+│   ├── benchmark.md
+│   ├── BENCHMARK_REPORT_v0.1.0.md
+│   └── releases/          # v0.1.0.md, v0.3.0.md
+├── src/harness/
+│   ├── core/              # Lean execution kernel: runtime, agent, types, events, config, settings, credentials, timeout_policy
+│   ├── context/           # prompts, context, context_inspect, compaction, instructions, repo_pulse, time_context, soul, prompt_suggestion
+│   ├── services/          # session_memory, auto_dream, recap, session_title, file_history, checkpoints, automations, jobs, goals
+│   ├── security/          # permissions, approval, guards, plan_mode
+│   ├── extensibility/     # plugins, hooks, skills, extensions, commands, hot_reload
+│   ├── telemetry/         # resources (CPU/RSS/Peak Py/TTFT), telemetry
+│   ├── architectures/     # ReAct loop (streaming read-only tool pre-execution, permission gates, recovery)
+│   ├── providers/         # 225-provider catalog, OpenAI-compat keep-alive pool, Anthropic/Google transports, cost estimator
+│   ├── memory/            # SQLite WAL session store, FTS5 episodic memory, consolidation
+│   ├── perception/        # Mirage image perception pipeline (SHA-256 cache)
+│   ├── swarm/             # SubagentDelegator, built-in presets (Explore/Plan/Verification), fork & worktree isolation, task board
+│   ├── streaming/         # Zero-dependency HTTP/SSE server & live event stream protocol
+│   └── tools/             # 29 modular per-tool packages + ToolRegistry & SpillStore
+│       ├── base.py        # ToolSpec, @tool decorator, JSON-schema derivation
+│       ├── registry.py    # Cache-stable append-only ToolRegistry + deferred schema loading
+│       ├── shared/        # FileReadTracker, fuzzy-edit/syntax helpers, shared task/team state
+│       ├── AgentTool/     # Subagent delegation & presets
+│       ├── AskUserQuestionTool/ # Interactive 1-4 question prompts (ask_user)
+│       ├── BashTool/      # Guarded shell execution & exit-code semantics
+│       ├── BriefTool/     # User-facing progress briefs (brief_user)
+│       ├── BrowserTool/   # Zero-dependency headless Chrome/Edge CDP driver
+│       ├── CodeModeTool/  # Sandboxed Python batch execution
+│       ├── ConfigTool/    # Runtime setting validation & get/set (config_manage)
+│       ├── CronTool/      # Recurring & one-shot schedules (cron_*, automation)
+│       ├── FileReadTool/  # read_file, read_files, code_outline
+│       ├── FileEditTool/  # edit_file (4-pass fuzzy), multi_edit, apply_patch
+│       ├── FileWriteTool/ # write_file with syntax check & verify_cmd
+│       ├── GlobTool/      # Newest-first mtime glob matching
+│       ├── GrepTool/      # Regex search (content, files_with_matches, count, multiline)
+│       ├── LSPTool/       # Language Server Protocol diagnostics & navigation
+│       ├── MCPTool/       # MCP server mounts & resource readers
+│       ├── MemoryTool/    # Grounded dual-scope MEMORY.md manager
+│       ├── MonitorTool/   # Non-blocking condition watch loops
+│       ├── NotebookEditTool/ # Jupyter .ipynb cell replace/insert/delete
+│       ├── PlanModeTool/  # enter_plan_mode / exit_plan_mode
+│       ├── SendMessageTool/ # Teammate messaging, * broadcast, live subagent steering
+│       ├── SleepTool/     # Non-blocking schedule_wakeup & sleep_wait
+│       ├── TaskTools/     # task_create, task_get, task_list, task_update, task_output, task_stop
+│       ├── TeamTools/     # team_create, team_delete (disk-persisted teams)
+│       ├── TodoTool/      # Session todo store
+│       ├── ToolSearchTool/ # Deferred tool discovery (select:, +required, keyword ranking)
+│       ├── WebTools/      # web_fetch & web_search
+│       └── WorktreeTool/  # create_worktree & exit_worktree
+├── tui/src/               # Zero-node_modules TypeScript TUI (Node.js 22+)
+│   ├── index.ts           # CLI entrypoint
+│   ├── app.ts             # Interactive TUI orchestrator
+│   ├── network/           # REST + SSE client (client.ts)
+│   ├── input/             # Keyboard shortcuts & SGR mouse parser (parser.ts)
+│   ├── render/            # Markdown, tables, palettes, theme, stream renderer
+│   └── tests/             # Node native test runner suite
+└── tests/                 # Domain-grouped pytest suite (core/, tools/, memory/, extensibility/, swarm/, providers/, phases/)
+```
+
 ### Key Architectural Invariants
 1. **Decoupled identity, runtime, and memory**: `Agent` (immutable definition), `Runtime` (execution kernel), and `MemoryManager` (persistent identity) can be swapped or scaled independently.
 2. **Reversible disposers everywhere**: Hooks, tools, routes, MCP mounts, and hot plugins all return a `() -> None` disposer so live reloads never leak state.
-3. **Bounded memory by default**: `EventBus` ring (`512`), `LogicalAgentRegistry` FIFO retention (`200`), `UserAdaptationEngine` bounded sets (`24` prefs / `12` corrections / `32` topics), and disk spill (`spill://`) above `16 KB`.
+3. **Bounded memory & cache-stable tools**: `EventBus` ring (`512`), `LogicalAgentRegistry` FIFO retention (`200`), grounded `MEMORY.md` truncation (`200` lines / `25 KB`), disk spill (`spill://`) above `16 KB`, and append-only `ToolRegistry` ordering so prompt KV caches never invalidate mid-session.
 4. **Zero-bloat cold import**: Top-level `harness/__init__.py` uses lazy `__getattr__` imports so `import harness` completes in `~8.5 ms` and `545 KB` peak Python heap.
 
 ---
@@ -105,6 +179,8 @@ flowchart TB
 
 ### Install
 ```powershell
+pip install zeroharness
+# or from source:
 pip install -e .
 ```
 
@@ -115,7 +191,7 @@ from harness import Agent, DEFAULT_SYSTEM_PROMPT, Runtime
 
 async def main():
     rt = Runtime(
-        storage="./.micro_harness_data",
+        storage="./.zeroharness_data",
         enable_coding_tools=True,
         enable_todo=True,
         enable_web_tools=True,
@@ -123,7 +199,6 @@ async def main():
         enable_delegation=True,
         enable_extensions=True,
         enable_hot_reload=True,
-        enable_adaptation=True,
     )
     agent = Agent(
         id="assistant",
@@ -137,11 +212,22 @@ async def main():
 asyncio.run(main())
 ```
 
-### 2. SSE/REST Server + TypeScript TUI
+### 2. One-Command Web UI (Auto-Opens Browser)
+Starts the Python backend + serves the bundled Vanta Black React Web UI on a single port (`http://127.0.0.1:8765`, auto-picking the next free port if busy) and opens it directly in your browser — **no Node.js required for end users**:
+```powershell
+zeroharness web
+# or: zeroharness-web
+# or: python -m harness.web
+# headless/SSH (don't open browser): zeroharness web --no-open
+# contributor HMR mode (backend + Vite together): zeroharness web --dev
+```
+
+### 3. SSE/REST Server + TypeScript TUI *(Deprecated after v0.4.0)*
+> **Deprecation Notice:** The TypeScript TUI is in maintenance mode in `v0.4.0` and will be discontinued in favor of the one-command Web UI (`zeroharness web`) in future releases.
+
 Terminal 1 (server):
 ```powershell
-$env:PYTHONPATH="src"
-python -m harness.server --model nvidia:qwen/qwen4-35b-a3b --port 8765 --coding-tools
+zeroharness-server --model nvidia:qwen/qwen4-35b-a3b --port 8765 --coding-tools
 ```
 Terminal 2 (TypeScript TUI, zero `node_modules`):
 ```powershell
@@ -149,15 +235,15 @@ cd tui
 node --experimental-strip-types src/index.ts --url http://127.0.0.1:8765
 ```
 
-### 3. Docker
+### 4. Docker
 ```powershell
 docker compose up --build -d
 curl http://127.0.0.1:8765/health
 ```
 Or standalone:
 ```powershell
-docker build -t microharness:latest .
-docker run --rm -p 8765:8765 --env-file .env -v microharness_data:/data microharness:latest
+docker build -t zeroharness:latest .
+docker run --rm -p 8765:8765 --env-file .env -v zeroharness_data:/data zeroharness:latest
 ```
 The image runs as a non-root `harness` user on `python:3.12-slim` with a built-in `/health` check and a `256 MB` memory limit in `docker-compose.yml`.
 
@@ -217,7 +303,7 @@ python benchmarks/resource_bench.py --compare benchmarks/baseline.json
 
 - **Official SWE-bench Verified (`libragent-swe-diverse-8`, `v0.2.0-dev`)**: **75.0% (`6/8` repositories solved, `0` exceptions)** across Django, Flask, Pylint, Pytest, scikit-learn, and Sphinx.
 - **Official Terminal-Bench 2.1 (`tb21-code-debug`, `v0.1.0`)**: **66.7%** (`2/3` baseline) and **100%** Docker setup reliability (`14/14` containers, `0` setup errors, `~34-40 MiB` RAM).
-- **`v0.2.0-dev` speed & token compression**: Turn-1 `repo_pulse`, batched `read_files`/`multi_edit`, `verify_cmd` fusion, 4-pass `seek_sequence`, `run_python_batch`, read deduplication, and `microCompact` cut tool calls by up to **62.5%** and input tokens by up to **64.4%** (`73/73` Python tests, `5/5` TUI tests, `39.69 MiB` peak RSS). See [BENCHMARK_REPORT_v0.1.0.md](BENCHMARK_REPORT_v0.1.0.md) for the full tables.
+- **`v0.2.0-dev` speed & token compression**: Turn-1 `repo_pulse`, batched `read_files`/`multi_edit`, `verify_cmd` fusion, 4-pass `seek_sequence`, `run_python_batch`, read deduplication, and `microCompact` cut tool calls by up to **62.5%** and input tokens by up to **64.4%** (`73/73` Python tests, `5/5` TUI tests, `39.69 MiB` peak RSS). See [docs/BENCHMARK_REPORT_v0.1.0.md](docs/BENCHMARK_REPORT_v0.1.0.md) for the full tables.
 
 ---
 
@@ -237,9 +323,11 @@ Software: Python `3.11+` (core has zero pip deps). Node.js `22+` optional for th
 
 ## Documentation
 
-- [REFERENCE.md](REFERENCE.md) - Complete living manual of CLI flags, env vars, all 16 REST/SSE endpoints, 18 event types, `Runtime`/`Agent` params, 20 built-in tools, hot-reload plugin API, adaptation, and TUI shortcuts.
-- [cookbook.md](cookbook.md) - Step-by-step developer integration guide.
-- [benchmark.md](benchmark.md) - Full historical log of Runs 1-19.
+- [REFERENCE.md](REFERENCE.md) - Complete living manual of CLI flags, env vars, REST/SSE endpoints, event types, `Runtime`/`Agent` params, built-in tools, hot-reload plugin API, and TUI shortcuts.
+- [docs/README.md](docs/README.md) - Documentation index (cookbook, benchmarks, release notes).
+- [docs/cookbook.md](docs/cookbook.md) - Step-by-step developer integration guide.
+- [docs/benchmark.md](docs/benchmark.md) - Full historical log of Runs 1-19.
+- [src/harness/tools/README.md](src/harness/tools/README.md) - Per-tool directory map.
 - [SOUL.md](SOUL.md) & [personality.yaml](personality.yaml) - Decoupled agent identity, voice, and per-role swarm overlays.
 
 ---

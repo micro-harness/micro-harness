@@ -257,6 +257,7 @@ class ReActArchitecture(Architecture):
             text_parts: list[str] = []
             think_parts: list[str] = []
             tool_calls: list[ToolCall] = []
+            pre_exec_tasks: dict[str, asyncio.Task[ToolResult]] = {}
             step_usage = Usage()
 
             interrupted_by_steer = False
@@ -285,6 +286,21 @@ class ReActArchitecture(Architecture):
                             await ctx.emit("token.delta", {"step": ctx.steps, "delta": chunk.delta})
                         if chunk.tool_calls:
                             tool_calls.extend(chunk.tool_calls)
+                            # Streaming tool pre-execution: overlap concurrency-safe read-only tools with LLM streaming
+                            for _tc in chunk.tool_calls:
+                                if (
+                                    _tc.id not in pre_exec_tasks
+                                    and _tc.name not in ("web_fetch", "web_search")
+                                    and ctx.tools.is_concurrency_safe(_tc.name)
+                                ):
+                                    pre_exec_tasks[_tc.id] = asyncio.create_task(
+                                        ctx.tools.execute(
+                                            _tc,
+                                            plugins=ctx.plugins,
+                                            spill=ctx.spill,
+                                            permission_policy=ctx.permission_policy,
+                                        )
+                                    )
                         if chunk.usage is not None:
                             step_usage.add(chunk.usage)
                         if getattr(chunk, "finish_reason", ""):
@@ -317,6 +333,9 @@ class ReActArchitecture(Architecture):
             ctx.usage.add(step_usage)
             content = "".join(text_parts)
             if interrupted_by_steer:
+                for _t in pre_exec_tasks.values():
+                    _t.cancel()
+                pre_exec_tasks.clear()
                 ctx.steer_event.clear()
                 tool_calls = []
                 if content.strip():
@@ -417,6 +436,8 @@ class ReActArchitecture(Architecture):
             call_counts: dict[str, int] = ctx.variables.setdefault("_identical_call_counts", {})
 
             async def _run_tc(tc_item: ToolCall) -> ToolResult:
+                if tc_item.id in pre_exec_tasks:
+                    return await pre_exec_tasks.pop(tc_item.id)
                 if tc_item.name in ("web_fetch", "web_search"):
                     sig = f"{tc_item.name}:{json.dumps(tc_item.arguments, sort_keys=True, default=str)}"
                     cnt = call_counts.get(sig, 0) + 1
@@ -450,10 +471,17 @@ class ReActArchitecture(Architecture):
                 else:
                     for tc_item in batch:
                         results_by_id[tc_item.id] = await _run_tc(tc_item)
+            tc_by_id = {tc.id: tc for tc in tool_calls}
             results = [results_by_id[tc.id] for tc in tool_calls]
             user_declined = False
             for res in results:
                 await ctx.emit("tool.result", {"step": ctx.steps, **res.to_dict()}, durable=True)
+                if res.ok and res.name in ("write_file", "edit_file", "notebook_edit", "multi_edit", "FileWriteTool", "FileEditTool", "NotebookEditTool"):
+                    src_tc = tc_by_id.get(res.call_id)
+                    args = (src_tc.arguments if src_tc and isinstance(src_tc.arguments, dict) else {})
+                    raw_p = str(args.get("path") or args.get("file_path") or args.get("notebook_path") or "").strip()
+                    if raw_p:
+                        await ctx.emit("file.changed", {"path": raw_p, "tool": res.name}, durable=False)
                 err_l = str(res.error or "").lower()
                 if not res.ok and any(p in err_l for p in ("user denied", "user rejected", "declined by user", "rejected by user")):
                     user_declined = True

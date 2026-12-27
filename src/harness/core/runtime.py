@@ -58,6 +58,8 @@ class Runtime:
         self._active_steer_events: dict[str, asyncio.Event] = {}
         self._architectures: dict[str, Any] = {}
         self._agents: dict[str, Agent] = {}
+        self._session_agents: dict[str, Agent] = {}
+        self._wakeup_tasks: set[asyncio.Task[Any]] = set()
         self._triggers: dict[str, list[tuple[Agent, Any]]] = {}
         self._default_permission_mode = parse_permission_mode(permission_mode)
         self._workspace_root = pathlib.Path(workspace_root).resolve() if workspace_root else pathlib.Path.cwd().resolve()
@@ -185,6 +187,38 @@ class Runtime:
                 processor=self._mirage_processor,
             )
         return self._mirage
+
+    @property
+    def cache_tracker(self) -> Any:
+        if getattr(self, "_cache_tracker", None) is None:
+            from ..context.cache_break import PromptCacheTracker
+
+            self._cache_tracker = PromptCacheTracker()
+        return self._cache_tracker
+
+    @property
+    def lsp_diagnostics(self) -> Any:
+        if getattr(self, "_lsp_diagnostics", None) is None:
+            from ..services.lsp_feedback import LSPDiagnosticRegistry
+
+            self._lsp_diagnostics = LSPDiagnosticRegistry()
+        return self._lsp_diagnostics
+
+    @property
+    def magic_docs(self) -> Any:
+        if getattr(self, "_magic_docs", None) is None:
+            from ..services.magic_docs import MagicDocsRegistry
+
+            self._magic_docs = MagicDocsRegistry()
+        return self._magic_docs
+
+    @property
+    def sleep_inhibitor(self) -> Any:
+        if getattr(self, "_sleep_inhibitor", None) is None:
+            from ..services.os_integration import SleepInhibitor
+
+            self._sleep_inhibitor = SleepInhibitor()
+        return self._sleep_inhibitor
 
     def set_mirage_enabled(self, enabled: bool) -> bool:
         self._mirage_enabled = bool(enabled)
@@ -558,6 +592,7 @@ class Runtime:
         """Execute `agent` on `prompt` and return a structured RunResult."""
         rid = run_id or new_id("run")
         sid = session_id or new_id("sess")
+        self._session_agents[sid] = agent
         self.attach(agent)
 
         cancel_event = asyncio.Event()
@@ -708,6 +743,8 @@ class Runtime:
         if self._enable_automations:
             for aspec in self.automations.tools(runtime=self, session_id=sid, agent=agent):
                 tools.register(aspec)
+            for cspec in self.automations.cron_tools(runtime=self, session_id=sid, agent=agent):
+                tools.register(cspec)
 
         scoped_memory = None
         if self._memory_manager is not None:
@@ -744,7 +781,16 @@ class Runtime:
             if home_skills.is_dir():
                 skill_dirs.append(home_skills)
 
-        skill_reg = SkillRegistry(skill_dirs)
+        skill_dirs_key = tuple(
+            (str(d), d.stat().st_mtime_ns if d.exists() else 0)
+            for d in skill_dirs
+        )
+        cached_skills = getattr(self, "_skill_reg_cache", None)
+        if cached_skills is not None and cached_skills[0] == skill_dirs_key:
+            skill_reg = cached_skills[1]
+        else:
+            skill_reg = SkillRegistry(skill_dirs)
+            self._skill_reg_cache = (skill_dirs_key, skill_reg)
 
         def _ensure_skill_tool() -> None:
             if skill_reg.list() and tools.get("skill") is None:
@@ -770,17 +816,29 @@ class Runtime:
         skills_catalog = format_available_skills(skill_reg.list())
 
         assembled_instructions = assemble_system_prompt(agent.instructions, set(tools._tools.keys()))
+        from ..swarm.coordinator import get_coordinator_system_prompt, is_coordinator_mode
+
+        if is_coordinator_mode():
+            assembled_instructions = get_coordinator_system_prompt(
+                worker_tools=sorted(tools._tools.keys()),
+            )
         if self._enable_genui:
             from .intelligent_ui_prompt import INTELLIGENT_UI_PROMPT
 
             assembled_instructions = f"{assembled_instructions}\n\n{INTELLIGENT_UI_PROMPT}"
-        auto_mem = load_auto_memory_context(storage_dir=self._storage_path, workspace_root=self._workspace_root)
-        combined_ctx = "\n\n".join(p for p in (auto_mem, skills_catalog, *mcp_status) if p)
 
         from .settings import SettingsManager
         from .hooks import HookRegistry
+        from ..context.output_styles import resolve_output_style
 
         settings_mgr = SettingsManager(storage_dir=self._storage_path, workspace_root=self._workspace_root)
+        active_style = resolve_output_style(settings_mgr.output_style(), self._workspace_root)
+        if active_style is not None and active_style.prompt:
+            assembled_instructions = f"{assembled_instructions}\n\n# Output Style ({active_style.name})\n{active_style.prompt}"
+
+        auto_mem = load_auto_memory_context(storage_dir=self._storage_path, workspace_root=self._workspace_root)
+        lsp_reminder = self.lsp_diagnostics.drain_reminder() if getattr(self, "_lsp_diagnostics", None) is not None else ""
+        combined_ctx = "\n\n".join(p for p in (auto_mem, skills_catalog, lsp_reminder, *mcp_status) if p)
         pol = self.get_permission_policy(sid)
         settings_disposers = [pol.register_writable_root(d) for d in settings_mgr.additional_directories() if pathlib.Path(d).is_dir()]
         settings_disposers.append(settings_mgr.build_hook_registry().attach(self.plugins))
@@ -1026,7 +1084,69 @@ class Runtime:
                 self.cancel(rid)
                 await asyncio.gather(task, return_exceptions=True)
 
+    def schedule_session_wakeup(
+        self,
+        session_id: str,
+        delay_seconds: float,
+        prompt: str = "",
+        reason: str = "",
+    ) -> dict[str, Any]:
+        """Schedule a non-blocking background wakeup that fires a proactive turn in `session_id`."""
+        from datetime import datetime, timedelta
+
+        dur = max(1.0, min(float(delay_seconds), 3600.0))
+        fire_at = datetime.now() + timedelta(seconds=dur)
+        fire_str = fire_at.strftime("%H:%M:%S")
+        effective_prompt = (prompt or "").strip() or (reason or "").strip() or "Scheduled wakeup fired. Follow up with the user."
+        wid = new_id("wk")
+
+        async def _wakeup_runner() -> None:
+            try:
+                await asyncio.sleep(dur)
+                await self.event_bus.emit(
+                    StreamEvent(
+                        type="wakeup.fired",
+                        run_id=wid,
+                        agent_id="wakeup",
+                        session_id=session_id,
+                        data={"wakeup_id": wid, "prompt": effective_prompt, "reason": reason, "delay_seconds": dur},
+                        durable=True,
+                    )
+                )
+                target_agent = self._session_agents.get(session_id) or next(iter(self._agents.values()), None)
+                if target_agent is not None:
+                    await self.run(target_agent, effective_prompt, session_id=session_id)
+            except asyncio.CancelledError:
+                return
+            except Exception as exc:
+                await self.event_bus.emit(
+                    StreamEvent(
+                        type="error",
+                        run_id=wid,
+                        agent_id="wakeup",
+                        session_id=session_id,
+                        data={"error": f"Wakeup failed: {exc}"},
+                        durable=True,
+                    )
+                )
+
+        task = asyncio.create_task(_wakeup_runner())
+        self._wakeup_tasks.add(task)
+        task.add_done_callback(self._wakeup_tasks.discard)
+        return {
+            "wakeup_id": wid,
+            "fire_at": fire_str,
+            "delay_seconds": int(round(dur)),
+            "message": (
+                f"Next wakeup scheduled for {fire_str} (in {int(round(dur))}s). "
+                "If you owe the user a status update this tick, write it now as ordinary response text; then end your turn."
+            ),
+        }
+
     def close(self) -> None:
+        for t in list(self._wakeup_tasks):
+            t.cancel()
+        self._wakeup_tasks.clear()
         self.plugins.dispose_all()
         if self._mirage is not None:
             self._mirage.close()

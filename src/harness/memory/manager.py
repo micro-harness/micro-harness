@@ -163,6 +163,12 @@ class MemoryManager:
         self._conn = sqlite3.connect(self._db_path, check_same_thread=False)
         self._conn.row_factory = sqlite3.Row
         self._conn.executescript(_SCHEMA_SQL)
+        # Backward-compatible schema migration for pinned / archived session flags
+        sess_cols = {row["name"] for row in self._conn.execute("PRAGMA table_info(sessions)").fetchall()}
+        if "pinned" not in sess_cols:
+            self._conn.execute("ALTER TABLE sessions ADD COLUMN pinned INTEGER NOT NULL DEFAULT 0")
+        if "archived" not in sess_cols:
+            self._conn.execute("ALTER TABLE sessions ADD COLUMN archived INTEGER NOT NULL DEFAULT 0")
         self._conn.execute(
             "INSERT OR REPLACE INTO meta(key, value) VALUES ('schema_version', ?)",
             (str(SCHEMA_VERSION),),
@@ -263,15 +269,16 @@ class MemoryManager:
         row = self._conn.execute("SELECT summary FROM sessions WHERE session_id = ?", (session_id,)).fetchone()
         return str(row["summary"]) if row else ""
 
-    def list_sessions(self, *, limit: int = 50) -> list[dict[str, Any]]:
+    def list_sessions(self, *, limit: int = 100) -> list[dict[str, Any]]:
         from ..core.session_title import derive_fallback_title
 
         rows = self._conn.execute(
             "SELECT s.session_id, s.agent_id, s.namespace, s.summary, s.created_at, s.updated_at, "
+            "COALESCE(s.pinned, 0) AS pinned, COALESCE(s.archived, 0) AS archived, "
             "(SELECT m.content FROM session_messages m "
             " WHERE m.session_id = s.session_id AND m.role = 'user' "
             " ORDER BY m.id ASC LIMIT 1) AS first_prompt "
-            "FROM sessions s ORDER BY s.updated_at DESC LIMIT ?",
+            "FROM sessions s ORDER BY COALESCE(s.pinned, 0) DESC, s.updated_at DESC LIMIT ?",
             (limit,),
         ).fetchall()
         out: list[dict[str, Any]] = []
@@ -284,8 +291,82 @@ class MemoryManager:
                 summary = derive_fallback_title(cleaned)
                 item["summary"] = summary
             item["title"] = summary or str(item["session_id"])
+            item["pinned"] = bool(item.get("pinned"))
+            item["archived"] = bool(item.get("archived"))
             out.append(item)
         return out
+
+    def update_session(
+        self,
+        *,
+        session_id: str,
+        summary: str | None = None,
+        pinned: bool | None = None,
+        archived: bool | None = None,
+    ) -> dict[str, Any]:
+        exists = self._conn.execute("SELECT session_id FROM sessions WHERE session_id = ?", (session_id,)).fetchone()
+        if exists is None:
+            now = time.time()
+            self._conn.execute(
+                "INSERT INTO sessions(session_id, agent_id, namespace, summary, created_at, updated_at, pinned, archived) "
+                "VALUES (?, 'default', 'default', ?, ?, ?, ?, ?)",
+                (session_id, summary or "", now, now, int(bool(pinned)), int(bool(archived))),
+            )
+        else:
+            sets: list[str] = []
+            vals: list[Any] = []
+            if summary is not None:
+                sets.append("summary = ?")
+                vals.append(summary.strip()[:160])
+            if pinned is not None:
+                sets.append("pinned = ?")
+                vals.append(1 if pinned else 0)
+                if pinned:
+                    sets.append("archived = 0")
+            if archived is not None:
+                sets.append("archived = ?")
+                vals.append(1 if archived else 0)
+                if archived:
+                    sets.append("pinned = 0")
+            if sets:
+                sets.append("updated_at = ?")
+                vals.append(time.time())
+                vals.append(session_id)
+                self._conn.execute(f"UPDATE sessions SET {', '.join(sets)} WHERE session_id = ?", vals)
+        self._maybe_commit()
+        row = self._conn.execute(
+            "SELECT session_id, summary, COALESCE(pinned, 0) AS pinned, COALESCE(archived, 0) AS archived, updated_at "
+            "FROM sessions WHERE session_id = ?",
+            (session_id,),
+        ).fetchone()
+        if row is None:
+            return {"session_id": session_id}
+        d = dict(row)
+        d["pinned"] = bool(d.get("pinned"))
+        d["archived"] = bool(d.get("archived"))
+        d["title"] = str(d.get("summary") or session_id)
+        return d
+
+    def delete_session(self, *, session_id: str) -> bool:
+        cur = self._conn.execute("DELETE FROM sessions WHERE session_id = ?", (session_id,))
+        self._conn.execute("DELETE FROM session_messages WHERE session_id = ?", (session_id,))
+        self._conn.execute("DELETE FROM session_messages_fts WHERE session_id = ?", (session_id,))
+        self._conn.execute("DELETE FROM events WHERE session_id = ?", (session_id,))
+        self._maybe_commit()
+        return cur.rowcount > 0
+
+    def export_session_markdown(self, *, session_id: str) -> str:
+        title = self.get_session_summary(session_id=session_id) or session_id
+        msgs = self.recent_session_messages(session_id=session_id, limit=500)
+        lines = [f"# {title}", "", f"- Session: `{session_id}`", ""]
+        for m in msgs:
+            role_hdr = "User" if str(m.role) == "user" else ("Assistant" if str(m.role) == "assistant" else str(m.role).title())
+            if m.content and m.content.strip():
+                lines.append(f"## {role_hdr}")
+                lines.append("")
+                lines.append(m.content.strip())
+                lines.append("")
+        return "\n".join(lines).rstrip() + "\n"
 
     def search_sessions(self, query: str, *, limit: int = 10) -> list[dict[str, Any]]:
         """Full-text FTS5 search across all persisted session messages."""

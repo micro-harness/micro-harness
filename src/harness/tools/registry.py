@@ -21,13 +21,14 @@ from .spill import SpillStore
 class ToolRegistry:
     """Stores ToolSpecs in an O(1) dict with reversible disposer registration."""
 
-    __slots__ = ("_tools", "_schemas_cache", "_read_cache", "_activated_deferred")
+    __slots__ = ("_tools", "_schemas_cache", "_read_cache", "_activated_deferred", "_activated_order")
 
     def __init__(self) -> None:
         self._tools: dict[str, ToolSpec] = {}
         self._schemas_cache: list[dict[str, Any]] | None = None
         self._read_cache: dict[tuple[str, int, int], int] = {}
         self._activated_deferred: set[str] = set()
+        self._activated_order: list[str] = []
 
     def register(self, spec: ToolSpec | Callable[..., Any]) -> Callable[[], None]:
         ts = spec if isinstance(spec, ToolSpec) else make_tool(spec)
@@ -53,11 +54,12 @@ class ToolRegistry:
         return spec.effective_concurrency_safe() if spec is not None else False
 
     def activate_deferred(self, names: list[str] | tuple[str, ...]) -> list[str]:
-        """Activate deferred tools by name (`ToolSearchTool` pattern)."""
+        """Activate deferred tools by name in append-only order for KV-cache stability."""
         activated: list[str] = []
         for n in names:
             if n in self._tools and n not in self._activated_deferred:
                 self._activated_deferred.add(n)
+                self._activated_order.append(n)
                 activated.append(n)
         if activated:
             self._schemas_cache = None
@@ -79,12 +81,15 @@ class ToolRegistry:
         return [s for _, s in scored[:limit]]
 
     def schemas(self) -> list[dict[str, Any]]:
+        """Return cache-stable OpenAI tool schemas: eager core tools first, then deferred tools in activation order."""
         if self._schemas_cache is None:
-            self._schemas_cache = [
-                spec.to_openai_schema()
-                for spec in self._tools.values()
-                if not spec.defer_loading or spec.name in self._activated_deferred
+            eager = [spec.to_openai_schema() for spec in self._tools.values() if not spec.defer_loading]
+            activated = [
+                self._tools[n].to_openai_schema()
+                for n in self._activated_order
+                if n in self._tools and self._tools[n].defer_loading
             ]
+            self._schemas_cache = eager + activated
         return list(self._schemas_cache)
 
     async def execute(
@@ -130,9 +135,15 @@ class ToolRegistry:
                                 ok=True,
                             )
 
-                res = spec.fn(**tc.arguments)
-                if inspect.isawaitable(res):
-                    res = await asyncio.wait_for(res, timeout=spec.timeout_seconds)
+                if inspect.iscoroutinefunction(spec.fn):
+                    res = await asyncio.wait_for(spec.fn(**tc.arguments), timeout=spec.timeout_seconds)
+                else:
+                    res = await asyncio.wait_for(
+                        asyncio.to_thread(spec.fn, **tc.arguments),
+                        timeout=spec.timeout_seconds,
+                    )
+                    if inspect.isawaitable(res):
+                        res = await asyncio.wait_for(res, timeout=spec.timeout_seconds)
                 text = res if isinstance(res, str) else str(res)
                 if cache_key is not None and cache_mtime:
                     self._read_cache[cache_key] = cache_mtime

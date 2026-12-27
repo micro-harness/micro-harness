@@ -80,7 +80,7 @@ async def _run_turn(
 async def _chat_loop(rt: Runtime, agent: Agent, *, session_id: str) -> int:
     compactor = ContextCompactor()
     compactor.attach(rt.plugins)
-    print(f"micro-harness interactive TUI (session={session_id}, model={agent.model})")
+    print(f"zeroharness interactive TUI (session={session_id}, model={agent.model})")
     print("Commands: /permission <mode> | /permissions [mode|allow|deny|remove] | /sessions | /consolidate | /exit")
     while True:
         try:
@@ -150,8 +150,14 @@ async def _entry(args: argparse.Namespace) -> int:
 
 
 def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(prog="micro-harness", description="Lightweight memory-native agent runtime CLI")
-    parser.add_argument("prompt", nargs="?", default="", help="Prompt to run (omit for interactive TUI)")
+    raw_argv = list(sys.argv[1:] if argv is None else argv)
+    if raw_argv and raw_argv[0] == "web":
+        from .web import main as web_main
+
+        return web_main(raw_argv[1:])
+
+    parser = argparse.ArgumentParser(prog="zeroharness", description="ZeroHarness — zero-dependency memory-native agent runtime CLI")
+    parser.add_argument("prompt", nargs="?", default="", help="Prompt to run (or 'web' to launch Web UI; omit for TUI)")
     parser.add_argument("--tui", action="store_true", help="Start interactive TUI chat loop")
     parser.add_argument("--model", default="mock:default", help="Model spec like nvidia:qwen/qwen4-35b-a3b")
     parser.add_argument("--storage", default=None, help="Directory for persistent SQLite memory")

@@ -25,11 +25,11 @@
   <path d="M384 328V372C384 378.627 378.627 384 372 384H328" stroke="#2D3748" stroke-width="10" stroke-linecap="round"/>
   <path d="M184 384H140C133.373 384 128 378.627 128 372V328" stroke="#2D3748" stroke-width="10" stroke-linecap="round"/>
 
-  <!-- Geometric M / Harness Monogram -->
-  <path d="M156 332V188L256 276L356 188V332" stroke="url(#accent)" stroke-width="34" stroke-linecap="round" stroke-linejoin="round"/>
+  <!-- Geometric ZeroHarness Z Monogram -->
+  <path d="M166 172H346L166 340H346" stroke="url(#accent)" stroke-width="38" stroke-linecap="round" stroke-linejoin="round"/>
 
-  <!-- Terminal execution prompt chevron + core node -->
-  <path d="M222 332L256 298L290 332" stroke="#F8FAFC" stroke-width="22" stroke-linecap="round" stroke-linejoin="round"/>
-  <circle cx="256" cy="186" r="18" fill="#22C55E"/>
-  <circle cx="256" cy="186" r="30" stroke="#22C55E" stroke-opacity="0.35" stroke-width="4"/>
+  <!-- Precision execution nodes -->
+  <circle cx="346" cy="172" r="16" fill="#F8FAFC"/>
+  <circle cx="166" cy="340" r="16" fill="#22C55E"/>
+  <circle cx="166" cy="340" r="28" stroke="#22C55E" stroke-opacity="0.35" stroke-width="4"/>
 </svg>

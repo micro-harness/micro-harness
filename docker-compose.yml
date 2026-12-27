@@ -1,7 +1,7 @@
 services:
-  microharness:
+  zeroharness:
     build: .
-    container_name: microharness
+    container_name: zeroharness
     restart: unless-stopped
     ports:
       - "8765:8765"
@@ -9,7 +9,7 @@ services:
       - path: .env
         required: false
     volumes:
-      - microharness_data:/data
+      - zeroharness_data:/data
       - ./SOUL.md:/app/SOUL.md:ro
       - ./personality.yaml:/app/personality.yaml:ro
     deploy:
@@ -21,4 +21,4 @@ services:
           memory: 64M
 
 volumes:
-  microharness_data:
+  zeroharness_data:

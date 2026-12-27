@@ -1,6 +1,33 @@
 # Changelog
 
-All notable changes to **Micro Harness** (`microharness`) by **TrixSec** are documented in this file.
+All notable changes to **ZeroHarness** (`zeroharness`) by **TrixSec** are documented in this file.
+
+## [0.4.0] - 2026-12-27
+
+### Added
+- **Rebrand to ZeroHarness (`zeroharness`)**: Renamed package, CLI entrypoints (`zeroharness`, `zeroharness-web`, `zeroharness-server`, `zeroharness-tui`), GitHub links (`zeroharness-ai/zeroharness`), Web UI title/wordmarks, and SVG brand assets (`assets/logo.svg`, `assets/logo-mark.svg`).
+- **One-Command Web UI Launcher (`zeroharness web` / `zeroharness-web`)**: Serves the pre-built React Web UI directly from `SSEServer` on a single port (`src/harness/streaming/routes/static.py`), auto-picks the next free port if busy, and opens the browser automatically (zero Node.js required for PyPI installs; `--dev` mode spawns Vite HMR alongside the backend).
+- **Vanta Black Web UI (`web-app/`)**:
+  - Full-screen seamless flowing dot-field canvas background on pure `#000000` OLED dark tokens with frosted composer and monochrome **Working** status pill.
+  - **Native Providers Modal (`ProvidersPage.tsx`)**: Connect OAuth accounts (**GitHub Copilot** RFC 8628 device flow & **OpenAI / ChatGPT Codex** PKCE/device flow with live model & reasoning-level discovery), manage 225+ cloud API keys written directly to `.env`, and add custom OpenAI-compatible endpoints.
+  - **Real-Time WebSocket Live Browser (`GET /browser/ws`, `GET /browser/stream`, `BrowserPanel.tsx`)**: Hardware-composited CDP `Page.startScreencast` over a full-duplex `TCP_NODELAY` WebSocket into a latest-frame-only `ImageBitmap` canvas with click/drag/hover/wheel, `Ctrl+V`/`Ctrl+A`/`Ctrl+C`/`Ctrl+Z` forwarding, resize sync, and one-click **Send to chat** screenshot attachment.
+  - **Workspace File Explorer, Markdown/Code Viewer & Live Editor (`GET /files/tree`, `GET /files/read`, `POST /files/write`, `POST /files/create`, `FileExplorerPanel.tsx`)**: Lazy folder tree, recursive filename search, YAML frontmatter + GFM + KaTeX + interactive Mermaid SVG Markdown renderer, zero-dep syntax highlighting with line numbers and in-file find (`Ctrl+F`), live syntax-highlighted editor + Markdown split preview (`Ctrl+S` save), and automatic `file.changed` SSE sync when the agent modifies open files.
+  - **Sidebar Quick-Nav & Session Management**: Pinned, Recents (8 + expandable overflow), Archived, and live Subagents sections with outside-sidebar row-tracking context menu (Pin, Rename, Copy transcript, Copy ID, Fork, Open in new tab, Archive, Delete) plus native OS File Explorer workspace picker (`POST /workspace/pick`).
+  - **Code-Splitting**: Lazy-loaded `IntelligentUiView`, `ProvidersPage`, `FileExplorerPanel`, and `BrowserPanel` to keep initial Web UI load lean.
+- **Model-Accurate Thinking Depths (`resolve_model_efforts`, `record_model_efforts`)**: Per-model effort levels resolved from live API metadata (Codex `supported_reasoning_levels`), bare model-name rules (never falsely matching vendor prefixes), and `catalog.json` `reasoning` flags across Backend, Web UI, and TUI.
+- **Modular Server Architecture (`src/harness/streaming/routes/`)**: Split monolithic `server.py` into dedicated `files.py`, `browser.py`, `providers.py`, and `sessions.py` route modules.
+- **Localhost Security Guard**: Strict `Origin` and `Host` loopback validation on `SSEServer` blocking cross-origin browser writes and DNS rebinding (`403 Forbidden`) with verified localhost-only CORS reflection.
+- **TUI Parity (`tui/src/app.ts`, `tui/src/network/client.ts`)**: Added `/pin` and `/archive` commands and synced per-model `supported_efforts` + `default_effort` auto-clamping on model switches.
+- **Modular Per-Tool Packages (`src/harness/tools/*/`)**: Reorganized all built-in tools into dedicated self-contained packages (`AgentTool`, `AskUserQuestionTool`, `BashTool`, `BrowserTool`, `FileReadTool`, `FileEditTool`, `FileWriteTool`, `GlobTool`, `GrepTool`, `CronTool`, `TaskTools`, `TeamTools`, `WebTools`, etc.) and added `/loop` interval scheduling.
+
+### Deprecated
+- **TypeScript TUI (`tui/`)**: Entering maintenance mode in `v0.4.0` and scheduled for discontinuation after the Web UI release in favor of `zeroharness web`.
+
+### Changed
+- Unified package versions across `pyproject.toml`, `src/harness/__init__.py`, `web-app/package.json`, and `tui/package.json` to `0.4.0`.
+- Un-ignored `web-app/` in `.gitignore` (keeping `web-app/node_modules/` and `web-app/dist/` ignored).
+- Suppressed `@openuidev/react-lang` auto-mounted dev inspector badge cleanly in `web-app/index.html` and `tokens.css`.
+- Removed dead `/adaptation` frontend requests and leftover external comments.
 
 ## [0.3.1] - 2026-12-26
 

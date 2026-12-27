@@ -11,10 +11,13 @@ spill/
 *.db-wal
 *.db-shm
 .micro_harness_data/
+.zeroharness_data/
 user_profile.json
 extensions.json
 hot_plugins/
 web/
-web-app/
+web-app/node_modules/
+web-app/dist/
+src/harness/web_dist/
 jobs/
 .mh/

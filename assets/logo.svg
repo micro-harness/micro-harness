@@ -21,13 +21,15 @@
     <path d="M78 26H90C92.209 26 94 27.791 94 30V42" stroke="#2D3748" stroke-width="3" stroke-linecap="round"/>
     <path d="M94 78V90C94 92.209 92.209 94 90 94H78" stroke="#2D3748" stroke-width="3" stroke-linecap="round"/>
     <path d="M42 94H30C27.791 94 26 92.209 26 90V78" stroke="#2D3748" stroke-width="3" stroke-linecap="round"/>
-    <path d="M35 80V44L60 66L85 44V80" stroke="url(#accent)" stroke-width="9" stroke-linecap="round" stroke-linejoin="round"/>
-    <path d="M51 80L60 71L69 80" stroke="#F8FAFC" stroke-width="5.5" stroke-linecap="round" stroke-linejoin="round"/>
-    <circle cx="60" cy="43" r="4.8" fill="#22C55E"/>
+    <!-- Geometric ZeroHarness Z monogram -->
+    <path d="M38 40H82L38 80H82" stroke="url(#accent)" stroke-width="9.5" stroke-linecap="round" stroke-linejoin="round"/>
+    <!-- Core zero-dep execution node -->
+    <circle cx="82" cy="40" r="4.5" fill="#F8FAFC"/>
+    <circle cx="38" cy="80" r="4.5" fill="#22C55E"/>
   </g>
 
   <!-- Wordmark -->
-  <text x="168" y="79" fill="#F8FAFC" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif" font-size="46" font-weight="700" letter-spacing="-1.2">micro<tspan fill="url(#accent)">harness</tspan></text>
+  <text x="168" y="79" fill="#F8FAFC" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif" font-size="46" font-weight="700" letter-spacing="-1.2">zero<tspan fill="url(#accent)">harness</tspan></text>
 
   <!-- Subtitle -->
   <text x="170" y="114" fill="#94A3B8" font-family="'JetBrains Mono', 'Fira Code', ui-monospace, SFMono-Regular, monospace" font-size="14" letter-spacing="0.4">ZERO-DEPENDENCY PYTHON AGENT RUNTIME · BY TRIXSEC</text>

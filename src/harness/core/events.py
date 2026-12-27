@@ -52,10 +52,11 @@ class EventBus:
 
         return _unsub
 
-    def replay_since(self, last_event_id: int) -> list[StreamEvent]:
-        if last_event_id <= 0:
-            return list(self._history)
-        return [ev for ev in self._history if ev.seq > last_event_id]
+    def replay_since(self, last_event_id: int, *, session_id: str | None = None) -> list[StreamEvent]:
+        events = list(self._history) if last_event_id <= 0 else [ev for ev in self._history if ev.seq > last_event_id]
+        if session_id is not None:
+            return [ev for ev in events if ev.session_id == session_id]
+        return events
 
     async def emit(self, event: StreamEvent) -> StreamEvent:
         self._seq += 1
