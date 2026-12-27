@@ -2,6 +2,15 @@
 
 All notable changes to **ZeroHarness** (`zeroharness`) by **TrixSec** are documented in this file.
 
+## [0.4.10] - 2026-12-28
+
+### Fixed
+- **Visible Copy, Revert & Retry icon buttons (`MessageItem.tsx`, `tokens.css`)**:
+  - Fixed `.msg-action-btn` opacity rule that hid Revert and Retry buttons on user messages even on hover, and added SVG Copy, Revert, and Retry icons to user messages plus a Copy icon on assistant replies.
+- **Fast nested ripgrep search & tool ergonomics (`ripgrep.py`, `GlobTool/tool.py`, `GrepTool/tool.py`, `CodeModeTool/tool.py`, `BashTool/tool.py`, `prompts.py`)**:
+  - Switched `VCS_EXCLUDES` to unanchored globs (`!.git`, `!node_modules`, `!.venv`, `!venv`, `!site-packages`, `!__pycache__`, `!.pytest_cache`) so `glob_files` and `grep_text` skip nested repo/dependency directories at every depth.
+  - Capped `glob_files` and `grep_text` default result limits to `100`, prioritized `files_with_matches` for broad searches, deferred `run_python_batch` (`defer_loading=True`), and added an explicit POSIX Git Bash syntax note on Windows in `run_shell`.
+
 ## [0.4.9] - 2026-12-28
 
 ### Added

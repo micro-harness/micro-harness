@@ -367,7 +367,12 @@ def make_shell_tools(
             fn=run_shell,
             description=(
                 f"Executes a {'Git Bash (POSIX sh)' if git_bash else ('PowerShell' if is_win else 'POSIX sh')} command and returns its output.\n\n"
-                + ("Use Unix shell syntax: `/dev/null` not `NUL`, forward slashes, `$VAR` not `%VAR%` or `$env:VAR`.\n" if git_bash else "")
+                + (
+                    "Use POSIX Git Bash syntax: forward slashes or quoted paths, `/dev/null` not `NUL`, `$VAR` not `%VAR%` or `$env:VAR` "
+                    "(never use cmd.exe syntax like `dir /b`, `cd /d`, or `for %d`).\n"
+                    if git_bash
+                    else ""
+                )
                 + "- IMPORTANT: Avoid using this tool to run `find`, `grep`, `cat`, `head`, `tail`, `sed`, `awk`, or `echo` commands, unless explicitly instructed or after you have verified that a dedicated tool cannot accomplish your task. Instead, use the appropriate dedicated tool (`read_file`, `glob_files`, `grep_text`, `edit_file`, `write_file`).\n"
                 "- Command output is displayed to you, not reliably to the user.\n"
                 "- `background=true` runs the command detached: it keeps running across turns; inspect or kill it via `shell_job`.\n\n"

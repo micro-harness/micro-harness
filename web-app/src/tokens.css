@@ -493,9 +493,10 @@ textarea:focus, textarea:focus-visible {
   gap: 3px;
 }
 .msg-user-actions {
-  display: flex;
+  display: inline-flex;
+  align-items: center;
   gap: 4px;
-  opacity: 0;
+  opacity: 0.65;
   transition: opacity 140ms ease;
 }
 .msg-user-wrap:hover .msg-user-actions { opacity: 1; }
@@ -1011,16 +1012,22 @@ textarea:focus, textarea:focus-visible {
 }
 .assistant-footer .turn-summary { margin-top: 0; }
 .msg-action-btn {
-  padding: 1px 6px;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 6px;
+  border-radius: 5px;
   font-family: var(--font-mono);
   font-size: 11px;
   border: 1px solid transparent;
   background: transparent;
   color: var(--text-dim);
-  opacity: 0;
-  transition: opacity 120ms ease;
+  opacity: 0.65;
+  cursor: pointer;
+  transition: opacity 120ms ease, background 120ms ease, border-color 120ms ease, color 120ms ease;
 }
-.msg-assistant:hover .msg-action-btn { opacity: 0.9; }
+.msg-assistant:hover .msg-action-btn,
+.msg-user-wrap:hover .msg-action-btn { opacity: 1; }
 .msg-action-btn:hover { background: var(--bg-panel); border-color: var(--border); color: var(--text); }
 
 /* Compact Working / Tool rows (evan ReasoningRow + ToolRow 24px geometry) */

@@ -16,11 +16,15 @@ DEFAULT_SEARCH_TIMEOUT_S = 20.0
 MAX_STREAM_BYTES = 10_000_000  # 10 MB safety cap
 
 VCS_EXCLUDES: tuple[str, ...] = (
-    "!.git/**",
-    "!.svn/**",
-    "!.hg/**",
-    "!__pycache__/**",
-    "!.pytest_cache/**",
+    "!.git",
+    "!.svn",
+    "!.hg",
+    "!__pycache__",
+    "!.pytest_cache",
+    "!node_modules",
+    "!.venv",
+    "!venv",
+    "!site-packages",
 )
 
 WINDOWS_SYSTEM_SKIP_DIRS: frozenset[str] = frozenset({

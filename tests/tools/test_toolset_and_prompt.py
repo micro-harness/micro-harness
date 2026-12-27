@@ -104,3 +104,29 @@ def test_dynamic_tool_guidance_and_ddg_ad_filter_and_tool_search_schemas() -> No
     assert res["activated"] == ["demo_deferred"]
     assert res["schemas"][0]["name"] == "demo_deferred"
     assert "x" in res["schemas"][0]["parameters"]["properties"]
+
+
+def test_glob_skips_nested_git_and_node_modules_and_code_mode_deferred(tmp_path: pathlib.Path) -> None:
+    from harness.tools.CodeModeTool.tool import make_code_mode_tool
+    from harness.tools.GlobTool.tool import make_glob_tool
+
+    nested_git = tmp_path / "repo_a" / ".git" / "logs"
+    nested_git.mkdir(parents=True)
+    (nested_git / "credential.py").write_text("junk\n", encoding="utf-8")
+
+    nested_nm = tmp_path / "repo_a" / "node_modules" / "pkg"
+    nested_nm.mkdir(parents=True)
+    (nested_nm / "scanner.py").write_text("junk\n", encoding="utf-8")
+
+    good = tmp_path / "telnet_brute"
+    good.mkdir()
+    (good / "TelnetScanner.py").write_text("print('ok')\n", encoding="utf-8")
+
+    glob_tool = make_glob_tool(tmp_path)
+    out = glob_tool.fn(pattern="**/*.py", path=str(tmp_path))
+    assert "TelnetScanner.py" in out
+    assert ".git" not in out
+    assert "node_modules" not in out
+
+    cm = make_code_mode_tool(tmp_path)
+    assert cm.defer_loading is True

@@ -75,7 +75,7 @@ def make_grep_tool(workspace_root: pathlib.Path) -> ToolSpec:
     def grep_text(
         pattern: str,
         glob: str = "*",
-        max_matches: int = 250,
+        max_matches: int = 100,
         context_lines: int = 0,
         path: str = "",
         output_mode: str = "content",
@@ -300,17 +300,21 @@ def make_grep_tool(workspace_root: pathlib.Path) -> ToolSpec:
         name="grep_text",
         fn=grep_text,
         description=(
-            "Content search built on ripgrep (`rg`) with a 20s timeout and partial-result reporting. "
-            "Prefer `output_mode: \"files_with_matches\"` for broad searches, `only_matching: true` (`-o`) for minified files, "
-            "and `glob` filters (supports `!**/node_modules/**` exclusions and `*.{ts,tsx}` braces)."
+            "Fast native ripgrep (`rg`) content search across the workspace or any `path` (automatically skips `.git`, `node_modules`, `.venv`, `__pycache__`, `site-packages`; 20s timeout with partial results). "
+            "Use `output_mode: \"files_with_matches\"` for broad file discovery (fast & compact), `output_mode: \"content\"` to inspect matching lines, "
+            "`only_matching: true` (`-o`) for minified files, and `glob` filters (supports `!pattern` exclusions and `*.{py,ts}` braces)."
         ),
         parameters={
             "type": "object",
             "properties": {
                 "pattern": {"type": "string"},
-                "path": {"type": "string"},
+                "path": {"type": "string", "description": "Optional directory or file path to search (absolute or relative to workspace)."},
                 "glob": {"type": "string", "description": "Glob filter (supports `!pattern` negation and `{a,b}` braces)."},
-                "output_mode": {"type": "string", "enum": ["content", "files_with_matches", "count"]},
+                "output_mode": {
+                    "type": "string",
+                    "enum": ["files_with_matches", "content", "count"],
+                    "description": "Use 'files_with_matches' for broad searches, 'content' for matching lines, or 'count'.",
+                },
                 "case_insensitive": {"type": "boolean"},
                 "only_matching": {"type": "boolean", "description": "Print only the matched part of each line (`rg -o`)."},
                 "multiline": {"type": "boolean"},

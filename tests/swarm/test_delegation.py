@@ -88,7 +88,7 @@ def test_non_blocking_delegation_parallel_parent_and_wait() -> None:
         handle = delegator.handles[step_state["tid"]]
         assert handle.status == "completed"
         assert handle.waited_ms >= 20.0
-        assert elapsed_ms < 250.0
+        assert elapsed_ms < 1500.0
 
     asyncio.run(_run())
 

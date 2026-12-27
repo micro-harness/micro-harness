@@ -72,4 +72,5 @@ def make_code_mode_tool(workspace_root: pathlib.Path, *, default_timeout: float 
         },
         timeout_seconds=max(5.0, default_timeout + 5.0),
         access="exec",
+        defer_loading=True,
     )

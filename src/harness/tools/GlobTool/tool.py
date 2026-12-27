@@ -30,7 +30,7 @@ _TIMEOUT_PARTIAL_HEADER = (
 def make_glob_tool(workspace_root: pathlib.Path) -> ToolSpec:
     root = workspace_root.resolve()
 
-    def glob_files(pattern: str = "*", max_results: int = 250, path: str = "") -> str:
+    def glob_files(pattern: str = "*", max_results: int = 100, path: str = "") -> str:
         """Find files under workspace (or optional `path`) matching glob `pattern`, sorted newest-modified first."""
         search_root = _resolve(root, path) if path and path.strip() else root
         if not search_root.exists():
