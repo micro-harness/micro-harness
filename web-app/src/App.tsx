@@ -39,6 +39,40 @@ function formatPreview(val: unknown, limit = 800): string {
   }
 }
 
+interface SessionRuntimeState {
+  entries: ChatEntry[];
+  todos: TodoItem[];
+  injections: string[];
+  contextTokens: number;
+  ttftMs: number;
+  tokPerSec: number;
+  cachedTokens: number;
+  canContinue: boolean;
+  streaming: boolean;
+  streamStartedAt: number | null;
+  pendingQuestion: PendingQuestionState | null;
+  runId: string;
+  abortCtrl: AbortController | null;
+}
+
+function createEmptySessionState(): SessionRuntimeState {
+  return {
+    entries: [],
+    todos: [],
+    injections: [],
+    contextTokens: 0,
+    ttftMs: 0,
+    tokPerSec: 0,
+    cachedTokens: 0,
+    canContinue: false,
+    streaming: false,
+    streamStartedAt: null,
+    pendingQuestion: null,
+    runId: '',
+    abortCtrl: null,
+  };
+}
+
 export function App() {
   const api = useMemo(() => new HarnessApi(), []);
   const [sessionId, setSessionId] = useState(() => `sess_${Math.random().toString(16).slice(2, 14)}`);
@@ -67,6 +101,7 @@ export function App() {
   const [canContinue, setCanContinue] = useState(false);
   const [draftOverride, setDraftOverride] = useState<string | undefined>(undefined);
   const [streaming, setStreaming] = useState(false);
+  const [streamStartedAt, setStreamStartedAt] = useState<number | null>(null);
   const [status, setStatus] = useState<'online' | 'streaming' | 'offline'>('online');
   const [showSidebar, setShowSidebar] = useState(true);
   const [rightPanel, setRightPanel] = useState<null | 'browser' | 'files'>(null);
@@ -80,10 +115,55 @@ export function App() {
   const [showJumpBottom, setShowJumpBottom] = useState(false);
   const [pendingQuestion, setPendingQuestion] = useState<PendingQuestionState | null>(null);
 
-  const abortRef = useRef<AbortController | null>(null);
-  const runIdRef = useRef('');
+  const sessionStatesRef = useRef<Map<string, SessionRuntimeState>>(new Map());
   const sessionIdRef = useRef(sessionId);
   sessionIdRef.current = sessionId;
+
+  const getSessionState = useCallback((sid: string): SessionRuntimeState => {
+    let st = sessionStatesRef.current.get(sid);
+    if (!st) {
+      st = createEmptySessionState();
+      sessionStatesRef.current.set(sid, st);
+    }
+    return st;
+  }, []);
+
+  const syncStateToView = useCallback((st: SessionRuntimeState) => {
+    setEntries(st.entries);
+    setTodos(st.todos);
+    setInjections(st.injections);
+    setContextTokens(st.contextTokens);
+    setTtftMs(st.ttftMs);
+    setTokPerSec(st.tokPerSec);
+    setCachedTokens(st.cachedTokens);
+    setCanContinue(st.canContinue);
+    setStreaming(st.streaming);
+    setStreamStartedAt(st.streamStartedAt);
+    setPendingQuestion(st.pendingQuestion);
+  }, []);
+
+  const mutateSession = useCallback(
+    (targetSid: string, fn: (st: SessionRuntimeState) => void) => {
+      const st = getSessionState(targetSid);
+      fn(st);
+      if (targetSid === sessionIdRef.current) {
+        syncStateToView(st);
+      }
+    },
+    [getSessionState, syncStateToView],
+  );
+
+  const updateSessionEntries = useCallback(
+    (targetSid: string, updater: (prev: ChatEntry[]) => ChatEntry[]) => {
+      const st = getSessionState(targetSid);
+      st.entries = updater(st.entries);
+      if (targetSid === sessionIdRef.current) {
+        setEntries(st.entries);
+      }
+    },
+    [getSessionState],
+  );
+
   const transcriptRef = useRef<HTMLElement>(null);
   const appShellRef = useRef<HTMLDivElement>(null);
   const pinnedRef = useRef(true);
@@ -212,11 +292,13 @@ export function App() {
   const seenBgRunsRef = useRef<Set<string>>(new Set());
   const eventSourceRef = useRef<EventSource | null>(null);
   useEffect(() => {
-    const es = new EventSource(`/events?session_id=${encodeURIComponent(sessionId)}&since=latest`);
+    const subscribedSid = sessionId;
+    const es = new EventSource(`/events?session_id=${encodeURIComponent(subscribedSid)}&since=latest`);
     eventSourceRef.current = es;
     es.onmessage = (evt) => {
       try {
         const ev = JSON.parse(evt.data) as StreamEvent;
+        if (ev.session_id && ev.session_id !== subscribedSid) return;
         if (ev.type === 'file.changed' && ev.data?.path) {
           setLastFileChange({ path: String(ev.data.path), ts: Date.now() });
           return;
@@ -226,7 +308,7 @@ export function App() {
           if (msg && ev.run_id && !seenBgRunsRef.current.has(ev.run_id)) {
             seenBgRunsRef.current.add(ev.run_id);
             const ts = typeof ev.ts === 'number' ? ev.ts * 1000 : Date.now();
-            setEntries((prev) => [...prev, { id: nextId('brief'), kind: 'assistant', text: msg, timestamp: ts }]);
+            updateSessionEntries(subscribedSid, (prev) => [...prev, { id: nextId('brief'), kind: 'assistant', text: msg, timestamp: ts }]);
           }
           return;
         }
@@ -237,19 +319,20 @@ export function App() {
             const cap = String(ev.data?.caption ?? '').trim();
             const fpath = String(ev.data?.path ?? fname);
             const ts = typeof ev.ts === 'number' ? ev.ts * 1000 : Date.now();
-            setEntries((prev) => [
+            updateSessionEntries(subscribedSid, (prev) => [
               ...prev,
               { id: nextId('file'), kind: 'assistant', text: `📎 **${fname}**${cap ? ` — ${cap}` : ''}\n\`${fpath}\``, timestamp: ts },
             ]);
           }
           return;
         }
-        if (ev.type === 'run.end' && ev.run_id && ev.run_id !== runIdRef.current && !seenBgRunsRef.current.has(ev.run_id)) {
+        const activeRunId = sessionStatesRef.current.get(subscribedSid)?.runId || '';
+        if (ev.type === 'run.end' && ev.run_id && ev.run_id !== activeRunId && !seenBgRunsRef.current.has(ev.run_id)) {
           seenBgRunsRef.current.add(ev.run_id);
           const out = String(ev.data?.output ?? '').trim();
           if (out) {
             const ts = typeof ev.ts === 'number' ? ev.ts * 1000 : Date.now();
-            setEntries((prev) => [...prev, { id: nextId('bg'), kind: 'assistant', text: out, timestamp: ts }]);
+            updateSessionEntries(subscribedSid, (prev) => [...prev, { id: nextId('bg'), kind: 'assistant', text: out, timestamp: ts }]);
           }
         }
       } catch {
@@ -257,7 +340,7 @@ export function App() {
       }
     };
     return () => { es.close(); };
-  }, [sessionId]);
+  }, [sessionId, updateSessionEntries]);
 
   // Away session recap (※ recap:) — exact Claude Code useAwaySummary.ts semantics:
   // Fires only after the window/tab is blurred/hidden for 5 minutes, aborts immediately on refocus,
@@ -311,7 +394,7 @@ export function App() {
       try {
         const res = await api.requestRecap(sessionId, { signal: ctrl.signal });
         if (ctrl.signal.aborted || !res?.recap) return;
-        setEntries((prev) => {
+        updateSessionEntries(sessionId, (prev) => {
           if (hasSummarySinceLastUserTurn(prev)) return prev;
           return [...prev, { id: nextId('recap'), kind: 'recap', text: res.recap || '' }];
         });
@@ -384,24 +467,24 @@ export function App() {
     setShowJumpBottom(false);
   };
 
-  const applyEvent = useCallback((ev: StreamEvent, startMs: number, firstRef: { v: number }) => {
+  const applyEvent = useCallback((targetSid: string, ev: StreamEvent, startMs: number, firstRef: { v: number }) => {
     const d = ev.data || {};
     if (ev.type === 'run.start') {
-      runIdRef.current = ev.run_id || '';
+      getSessionState(targetSid).runId = ev.run_id || '';
       return;
     }
     if (ev.type === 'session.title' && d.title) {
-      setTabs((prev) => prev.map((t) => (t.id === sessionId ? { ...t, title: String(d.title) } : t)));
+      setTabs((prev) => prev.map((t) => (t.id === targetSid ? { ...t, title: String(d.title) } : t)));
       return;
     }
     if (ev.type === 'todo.updated' && Array.isArray(d.todos)) {
-      setTodos(d.todos as TodoItem[]);
+      mutateSession(targetSid, (st) => { st.todos = d.todos as TodoItem[]; });
       return;
     }
     if (ev.type === 'model.selection') {
       const nextSpec = String(d.model || '');
       const prevSpec = String(d.previous || '');
-      if (nextSpec) {
+      if (nextSpec && targetSid === sessionIdRef.current) {
         const [p, ...rest] = nextSpec.split(':');
         if (rest.length) {
           setProvider(p);
@@ -409,7 +492,7 @@ export function App() {
         }
       }
       const label = prevSpec ? `Model switched: ${prevSpec} -> ${nextSpec}` : `Model: ${nextSpec}`;
-      setEntries((prev) => {
+      updateSessionEntries(targetSid, (prev) => {
         const copy = [...prev];
         const last = copy[copy.length - 1];
         const step: WorkingStep = { kind: 'injection', text: label };
@@ -426,9 +509,9 @@ export function App() {
         .filter((s): s is Record<string, unknown> => Boolean(s && typeof s === 'object'))
         .map((s) => ({ name: String(s.name || 'section'), text: String(s.text || '') }))
         .filter((s) => s.text.trim().length > 0);
-      setInjections((prev) => [...prev.slice(-7), label]);
-      setEntries((prev) => {
-        const copy = [...prev];
+      mutateSession(targetSid, (st) => {
+        st.injections = [...st.injections.slice(-7), label];
+        const copy = [...st.entries];
         const last = copy[copy.length - 1];
         const step: WorkingStep = { kind: 'injection', text: `Context injection: ${label}`, sections };
         if (last && last.kind === 'working') {
@@ -436,18 +519,18 @@ export function App() {
         } else {
           copy.push({ id: nextId('w'), kind: 'working', steps: [step], liveAction: `Injected ${String(d.source || 'context')}` });
         }
-        return copy;
+        st.entries = copy;
       });
       return;
     }
     if (ev.type === 'thinking.delta') {
-      if (!firstRef.v) {
-        firstRef.v = Math.round(performance.now() - startMs);
-        setTtftMs(firstRef.v);
-      }
       const delta = String(d.delta || '');
-      setEntries((prev) => {
-        const copy = [...prev];
+      mutateSession(targetSid, (st) => {
+        if (!firstRef.v) {
+          firstRef.v = Math.round(performance.now() - startMs);
+          st.ttftMs = firstRef.v;
+        }
+        const copy = [...st.entries];
         const last = copy[copy.length - 1];
         if (last && last.kind === 'working') {
           const steps = [...(last.steps || [])];
@@ -458,18 +541,18 @@ export function App() {
         } else {
           copy.push({ id: nextId('w'), kind: 'working', steps: [{ kind: 'thinking', text: delta }], ttftMs: firstRef.v, liveAction: 'Thinking...' });
         }
-        return copy;
+        st.entries = copy;
       });
       return;
     }
     if (ev.type === 'token.delta') {
-      if (!firstRef.v) {
-        firstRef.v = Math.round(performance.now() - startMs);
-        setTtftMs(firstRef.v);
-      }
       const delta = String(d.delta || '');
-      setEntries((prev) => {
-        const copy = [...prev];
+      mutateSession(targetSid, (st) => {
+        if (!firstRef.v) {
+          firstRef.v = Math.round(performance.now() - startMs);
+          st.ttftMs = firstRef.v;
+        }
+        const copy = [...st.entries];
         for (let i = copy.length - 1; i >= 0; i--) {
           if (copy[i].kind === 'working' && copy[i].liveAction) {
             copy[i] = { ...copy[i], liveAction: undefined };
@@ -480,7 +563,7 @@ export function App() {
         const last = copy[copy.length - 1];
         if (last && last.kind === 'assistant') copy[copy.length - 1] = { ...last, text: (last.text || '') + delta };
         else copy.push({ id: nextId('a'), kind: 'assistant', text: delta, timestamp: Date.now() });
-        return copy;
+        st.entries = copy;
       });
       return;
     }
@@ -497,7 +580,7 @@ export function App() {
         argsPreview,
       };
       const actionLabel = `Running ${toolName.replace(/_/g, ' ')}`;
-      setEntries((prev) => {
+      updateSessionEntries(targetSid, (prev) => {
         const copy = [...prev];
         const last = copy[copy.length - 1];
         if (last && last.kind === 'working') {
@@ -515,7 +598,7 @@ export function App() {
       const ok = Boolean(d.ok);
       const outputPreview = formatPreview(d.content ?? d.output ?? d.result ?? d.error ?? '');
       const spilled = Boolean(d.spill_ref);
-      setEntries((prev) => {
+      updateSessionEntries(targetSid, (prev) => {
         const copy = [...prev];
         for (let i = copy.length - 1; i >= 0; i--) {
           const entry = copy[i];
@@ -550,7 +633,7 @@ export function App() {
       return;
     }
     if (ev.type === 'ui.present' && d.component === 'FlowGraph') {
-      setEntries((prev) => [...prev, { id: nextId('fg'), kind: 'flowgraph', spec: d as unknown as FlowGraphSpec }]);
+      updateSessionEntries(targetSid, (prev) => [...prev, { id: nextId('fg'), kind: 'flowgraph', spec: d as unknown as FlowGraphSpec }]);
       return;
     }
     if (ev.type === 'ui.question') {
@@ -584,18 +667,19 @@ export function App() {
         const questionsList = parsedQs.length
           ? parsedQs
           : [{ question: q, header: header || 'Question', options: opts.map((o) => ({ label: o, description: '' })), multiSelect }];
-        if (qid) {
-          setPendingQuestion({ questionId: qid, questions: questionsList, question: q, options: opts, header, multiSelect });
-        }
         const displayQ = questionsList.length > 1
           ? questionsList.map((item, idx) => `${idx + 1}. **${item.header}:** ${item.question}`).join('\n')
           : q;
-        setEntries((prev) => [...prev, { id: nextId('q'), kind: 'question', question: displayQ, options: qid ? [] : opts }]);
+        mutateSession(targetSid, (st) => {
+          if (qid) {
+            st.pendingQuestion = { questionId: qid, questions: questionsList, question: q, options: opts, header, multiSelect };
+          }
+          st.entries = [...st.entries, { id: nextId('q'), kind: 'question', question: displayQ, options: qid ? [] : opts }];
+        });
       }
       return;
     }
     if (ev.type === 'ui.question.settled') {
-      setPendingQuestion(null);
       let summary = '';
       if (d.skipped) {
         summary = 'Skipped';
@@ -606,18 +690,19 @@ export function App() {
       } else {
         summary = [...(Array.isArray(d.selected) ? d.selected.map(String) : []), ...(d.custom ? [String(d.custom)] : [])].join(', ');
       }
-      if (summary) {
-        setEntries((prev) => {
-          const copy = [...prev];
+      mutateSession(targetSid, (st) => {
+        st.pendingQuestion = null;
+        if (summary) {
+          const copy = [...st.entries];
           for (let i = copy.length - 1; i >= 0; i--) {
             if (copy[i].kind === 'question' && !copy[i].answered) {
               copy[i] = { ...copy[i], answered: summary };
               break;
             }
           }
-          return copy;
-        });
-      }
+          st.entries = copy;
+        }
+      });
       return;
     }
     if (ev.type === 'file.changed' && d.path) {
@@ -633,39 +718,41 @@ export function App() {
     if (ev.type === 'run.steered') {
       const msg = String(d.message || '');
       if (msg) {
-        setEntries((prev) => [...prev, { id: nextId('u'), kind: 'user', text: msg, timestamp: Date.now() }]);
+        updateSessionEntries(targetSid, (prev) => [...prev, { id: nextId('u'), kind: 'user', text: msg, timestamp: Date.now() }]);
       }
       return;
     }
     if (ev.type === 'error') {
-      setPendingQuestion(null);
-      setCanContinue(true);
-      setEntries((prev) => {
-        const cleared = prev.map((e) => (e.kind === 'working' && e.liveAction ? { ...e, liveAction: undefined } : e));
-        return [...cleared, { id: nextId('e'), kind: 'error', text: String(d.error || 'error') }];
+      mutateSession(targetSid, (st) => {
+        st.pendingQuestion = null;
+        st.canContinue = true;
+        const cleared = st.entries.map((e) => (e.kind === 'working' && e.liveAction ? { ...e, liveAction: undefined } : e));
+        st.entries = [...cleared, { id: nextId('e'), kind: 'error', text: String(d.error || 'error') }];
       });
       return;
     }
     if (ev.type === 'step.end') {
       const usage = (d.usage || {}) as Record<string, number>;
-      if (usage.input_tokens) setContextTokens(Number(usage.input_tokens));
-      const cached = Number(usage.cached_tokens || usage.cache_read_input_tokens || 0);
-      if (cached > 0) setCachedTokens(cached);
+      mutateSession(targetSid, (st) => {
+        if (usage.input_tokens) st.contextTokens = Number(usage.input_tokens);
+        const cached = Number(usage.cached_tokens || usage.cache_read_input_tokens || 0);
+        if (cached > 0) st.cachedTokens = cached;
+      });
       return;
     }
     if (ev.type === 'run.end') {
-      setPendingQuestion(null);
       const usage = (d.usage || {}) as Record<string, number>;
       const cached = Number(usage.cached_tokens || usage.cache_read_input_tokens || 0);
-      if (cached > 0) setCachedTokens(cached);
       const durMs = Math.round(performance.now() - startMs);
       const genMs = firstRef.v > 0 ? Math.max(1, durMs - firstRef.v) : durMs;
       const outTok = Number(usage.output_tokens || 0);
       const tpsVal = genMs > 0 && outTok > 0 ? outTok / (genMs / 1000) : 0;
-      if (tpsVal > 0) setTokPerSec(tpsVal);
       const tpsStr = tpsVal > 0 ? tpsVal.toFixed(1) : undefined;
-      setEntries((prev) => {
-        const copy = prev.map((e) => (e.kind === 'working' && e.liveAction ? { ...e, liveAction: undefined } : e));
+      mutateSession(targetSid, (st) => {
+        st.pendingQuestion = null;
+        if (cached > 0) st.cachedTokens = cached;
+        if (tpsVal > 0) st.tokPerSec = tpsVal;
+        const copy = st.entries.map((e) => (e.kind === 'working' && e.liveAction ? { ...e, liveAction: undefined } : e));
         const last = copy[copy.length - 1];
         if (last && last.kind === 'assistant') {
           copy[copy.length - 1] = {
@@ -673,16 +760,18 @@ export function App() {
             summary: { model: shortModel, duration: `${(durMs / 1000).toFixed(1)}s`, tokPerSec: tpsStr },
           };
         }
-        return copy;
+        st.entries = copy;
       });
     }
-  }, [sessionId, shortModel]);
+  }, [getSessionState, mutateSession, shortModel, updateSessionEntries]);
 
   const sendPrompt = async (text: string, images: ImagePayload[], opts?: { continueRun?: boolean }) => {
-    if (pendingQuestion && text.trim() && !opts?.continueRun) {
+    const targetSid = sessionIdRef.current;
+    const targetState = getSessionState(targetSid);
+    if (targetState.pendingQuestion && text.trim() && !opts?.continueRun) {
       const trimmed = text.trim();
-      const qid = pendingQuestion.questionId;
-      const firstQ = pendingQuestion.questions?.[0]?.question || pendingQuestion.question;
+      const qid = targetState.pendingQuestion.questionId;
+      const firstQ = targetState.pendingQuestion.questions?.[0]?.question || targetState.pendingQuestion.question;
       try {
         await api.answerQuestion(qid, {
           answers: firstQ ? { [firstQ]: trimmed } : undefined,
@@ -693,15 +782,15 @@ export function App() {
       } catch {
         // clear stale card
       } finally {
-        setPendingQuestion(null);
+        mutateSession(targetSid, (st) => { st.pendingQuestion = null; });
       }
       return;
     }
-    if (streaming) {
+    if (targetState.streaming) {
       const trimmed = text.trim();
       if (trimmed && !opts?.continueRun) {
         try {
-          const sr = await api.steerSession(sessionId, trimmed);
+          const sr = await api.steerSession(targetSid, trimmed);
           if (sr.active) {
             pushToast('Steer queued for next step', 'info');
             return;
@@ -715,52 +804,62 @@ export function App() {
       }
     }
     const isContinue = Boolean(opts?.continueRun);
-    setCanContinue(false);
     pinnedRef.current = true;
     setShowJumpBottom(false);
-    if (!isContinue) {
-      const badge = images.length ? ` [${images.map((i) => i.filename).join(', ')}]` : '';
-      setEntries((prev) => [...prev, { id: nextId('u'), kind: 'user', text: text + badge, timestamp: Date.now() }]);
-    }
-    setStreaming(true);
     const startMs = performance.now();
+    const startedWall = Date.now();
     const firstRef = { v: 0 };
     const ctrl = new AbortController();
-    abortRef.current = ctrl;
+    mutateSession(targetSid, (st) => {
+      st.canContinue = false;
+      if (!isContinue) {
+        const badge = images.length ? ` [${images.map((i) => i.filename).join(', ')}]` : '';
+        st.entries = [...st.entries, { id: nextId('u'), kind: 'user', text: text + badge, timestamp: startedWall }];
+      }
+      st.streaming = true;
+      st.streamStartedAt = startedWall;
+      st.abortCtrl = ctrl;
+    });
     try {
-      for await (const ev of api.streamRun(text, { sessionId, images, continueRun: isContinue, signal: ctrl.signal })) {
-        applyEvent(ev, startMs, firstRef);
+      for await (const ev of api.streamRun(text, { sessionId: targetSid, images, continueRun: isContinue, signal: ctrl.signal })) {
+        applyEvent(targetSid, ev, startMs, firstRef);
       }
     } catch (err) {
       if ((err as { name?: string }).name === 'AbortError') {
-        setCanContinue(true);
+        mutateSession(targetSid, (st) => { st.canContinue = true; });
       } else {
-        setCanContinue(true);
-        setEntries((prev) => [...prev, { id: nextId('e'), kind: 'error', text: String(err) }]);
+        mutateSession(targetSid, (st) => {
+          st.canContinue = true;
+          st.entries = [...st.entries, { id: nextId('e'), kind: 'error', text: String(err) }];
+        });
       }
     } finally {
-      setStreaming(false);
-      abortRef.current = null;
-      runIdRef.current = '';
+      mutateSession(targetSid, (st) => {
+        st.streaming = false;
+        st.streamStartedAt = null;
+        st.abortCtrl = null;
+        st.runId = '';
+      });
       await refreshMeta();
     }
   };
 
   const revertMessage = async (userTurnIndex: number) => {
-    if (streaming) return;
+    const targetSid = sessionIdRef.current;
+    if (getSessionState(targetSid).streaming) return;
     try {
-      const res = await api.revertSession(sessionId, userTurnIndex);
-      setCanContinue(false);
+      const res = await api.revertSession(targetSid, userTurnIndex);
       setDraftOverride(res.reverted_prompt);
-      setEntries((prev) => {
+      mutateSession(targetSid, (st) => {
+        st.canContinue = false;
         let seen = 0;
-        const cut = prev.findIndex((e) => {
+        const cut = st.entries.findIndex((e) => {
           if (e.kind !== 'user') return false;
           if (seen === userTurnIndex) return true;
           seen++;
           return false;
         });
-        return cut === -1 ? prev : prev.slice(0, cut);
+        st.entries = cut === -1 ? st.entries : st.entries.slice(0, cut);
       });
       pushToast(`Reverted ${res.removed_count} message(s)`, 'info');
     } catch (err) {
@@ -769,19 +868,20 @@ export function App() {
   };
 
   const retryMessage = async (userTurnIndex: number) => {
-    if (streaming) return;
+    const targetSid = sessionIdRef.current;
+    if (getSessionState(targetSid).streaming) return;
     try {
-      const res = await api.revertSession(sessionId, userTurnIndex);
-      setCanContinue(false);
-      setEntries((prev) => {
+      const res = await api.revertSession(targetSid, userTurnIndex);
+      mutateSession(targetSid, (st) => {
+        st.canContinue = false;
         let seen = 0;
-        const cut = prev.findIndex((e) => {
+        const cut = st.entries.findIndex((e) => {
           if (e.kind !== 'user') return false;
           if (seen === userTurnIndex) return true;
           seen++;
           return false;
         });
-        return cut === -1 ? prev : prev.slice(0, cut);
+        st.entries = cut === -1 ? st.entries : st.entries.slice(0, cut);
       });
       await sendPrompt(res.reverted_prompt, []);
     } catch (err) {
@@ -792,35 +892,41 @@ export function App() {
   const startNewSession = () => {
     const nid = `sess_${Math.random().toString(16).slice(2, 14)}`;
     setTabs((prev) => [...prev.slice(-5), { id: nid, title: `New session ${prev.length + 1}` }]);
+    sessionIdRef.current = nid;
     setSessionId(nid);
-    setEntries([]);
-    setTodos([]);
-    setInjections([]);
-    setContextTokens(0);
-    setTtftMs(0);
-    setTokPerSec(0);
-    setCachedTokens(0);
+    const fresh = createEmptySessionState();
+    sessionStatesRef.current.set(nid, fresh);
+    syncStateToView(fresh);
     pinnedRef.current = true;
     setShowJumpBottom(false);
   };
 
   const resumeSession = async (sid: string) => {
+    sessionIdRef.current = sid;
     setSessionId(sid);
     const known = sessions.find((s) => s.session_id === sid);
     const fallbackTitle = known?.summary || known?.title || sid;
     setTabs((prev) => (prev.some((t) => t.id === sid) ? prev : [...prev.slice(-5), { id: sid, title: fallbackTitle }]));
-    setEntries([]);
-    setTodos([]);
-    setInjections([]);
-    setTtftMs(0);
-    setTokPerSec(0);
-    setCachedTokens(0);
     pinnedRef.current = true;
     setShowJumpBottom(false);
+
+    // If this session is actively streaming or already hydrated in memory, restore it immediately without clobbering live state
+    const existing = sessionStatesRef.current.get(sid);
+    if (existing && (existing.streaming || existing.entries.length > 0)) {
+      syncStateToView(existing);
+      return;
+    }
+
+    const st = getSessionState(sid);
+    syncStateToView(st);
     try {
       const hist = await api.history(sid);
+      if (sessionIdRef.current !== sid) return;
       if (hist.permission?.mode) setPermissionMode(hist.permission.mode);
       const events = hist.events || [];
+      let ctxTok = 0;
+      let cachedTok = 0;
+      let loadedEntries: ChatEntry[] = [];
       if (events.length) {
         const next: ChatEntry[] = [];
         let pendingSteps: WorkingStep[] = [];
@@ -893,9 +999,9 @@ export function App() {
             if (txt) pendingSteps.push({ kind: 'thinking', text: txt });
           } else if (ev.type === 'step.end') {
             const usage = (d.usage || {}) as Record<string, number>;
-            if (usage.input_tokens) setContextTokens(Number(usage.input_tokens));
+            if (usage.input_tokens) ctxTok = Number(usage.input_tokens);
             const cached = Number(usage.cached_tokens || usage.cache_read_input_tokens || 0);
-            if (cached > 0) setCachedTokens(cached);
+            if (cached > 0) cachedTok = cached;
           } else if (ev.type === 'system.recap') {
             flushWorking();
             const recapText = String(d.recap || '').trim();
@@ -906,16 +1012,26 @@ export function App() {
             if (out) next.push({ id: nextId('a'), kind: 'assistant', text: out, timestamp: typeof ev.ts === 'number' ? ev.ts * 1000 : undefined });
             const usage = (d.usage || {}) as Record<string, number>;
             const cached = Number(usage.cached_tokens || usage.cache_read_input_tokens || 0);
-            if (cached > 0) setCachedTokens(cached);
+            if (cached > 0) cachedTok = cached;
           }
         }
         flushWorking();
-        setEntries(next);
+        loadedEntries = next;
       } else {
-        setEntries((hist.messages || []).map((m) => ({ id: nextId('m'), kind: m.role === 'user' ? 'user' : 'assistant', text: m.content })));
+        loadedEntries = (hist.messages || []).map((m) => ({ id: nextId('m'), kind: m.role === 'user' ? 'user' : 'assistant', text: m.content }));
       }
+      mutateSession(sid, (cur) => {
+        if (!cur.streaming) {
+          cur.entries = loadedEntries;
+          cur.contextTokens = ctxTok;
+          cur.cachedTokens = cachedTok;
+        }
+      });
     } catch (err) {
-      setEntries([{ id: nextId('e'), kind: 'error', text: String(err) }]);
+      if (sessionIdRef.current !== sid) return;
+      mutateSession(sid, (cur) => {
+        cur.entries = [{ id: nextId('e'), kind: 'error', text: String(err) }];
+      });
     }
   };
 
@@ -987,6 +1103,7 @@ export function App() {
             setTabs((prev) => prev.map((t) => (t.id === sid ? { ...t, title } : t)));
           }}
           onSessionDeleted={(sid) => {
+            sessionStatesRef.current.delete(sid);
             setTabs((prev) => {
               const kept = prev.filter((t) => t.id !== sid);
               if (kept.length > 0) return kept;
@@ -1032,7 +1149,7 @@ export function App() {
                         onRevert={(i) => void revertMessage(i)}
                         onRetry={(i) => void retryMessage(i)}
                         onAnswerQuestion={(id, ans) => {
-                          setEntries((prev) => prev.map((it) => (it.id === id ? { ...it, answered: ans } : it)));
+                          updateSessionEntries(sessionIdRef.current, (prev) => prev.map((it) => (it.id === id ? { ...it, answered: ans } : it)));
                           void sendPrompt(ans, []);
                         }}
                         onSendFollowup={(msg) => void sendPrompt(msg, [])}
@@ -1053,23 +1170,25 @@ export function App() {
             <QuestionCard
               pending={pendingQuestion}
               onSubmit={async ({ answers, selected, custom }) => {
+                const targetSid = sessionIdRef.current;
                 const qid = pendingQuestion.questionId;
                 try {
                   await api.answerQuestion(qid, { answers, selected, custom, skipped: false });
                 } catch {
                   // Clear stale question if server timed out or restarted
                 } finally {
-                  setPendingQuestion(null);
+                  mutateSession(targetSid, (st) => { st.pendingQuestion = null; });
                 }
               }}
               onSkip={async () => {
+                const targetSid = sessionIdRef.current;
                 const qid = pendingQuestion.questionId;
                 try {
                   await api.answerQuestion(qid, { skipped: true });
                 } catch {
                   // Clear stale question if server timed out or restarted
                 } finally {
-                  setPendingQuestion(null);
+                  mutateSession(targetSid, (st) => { st.pendingQuestion = null; });
                 }
               }}
             />
@@ -1087,14 +1206,20 @@ export function App() {
             queuedImages={queuedImages}
             onConsumeQueuedImages={() => setQueuedImages([])}
             streaming={streaming}
+            streamStartedAt={streamStartedAt}
             onSend={(t, imgs) => void sendPrompt(t, imgs)}
             onContinue={() => void sendPrompt('', [], { continueRun: true })}
             onCancel={() => {
-              abortRef.current?.abort();
-              if (runIdRef.current) void api.cancelRun(runIdRef.current).catch(() => {});
-              setPendingQuestion(null);
-              setStreaming(false);
-              setCanContinue(true);
+              const targetSid = sessionIdRef.current;
+              const st = getSessionState(targetSid);
+              st.abortCtrl?.abort();
+              if (st.runId) void api.cancelRun(st.runId).catch(() => {});
+              mutateSession(targetSid, (cur) => {
+                cur.pendingQuestion = null;
+                cur.streaming = false;
+                cur.streamStartedAt = null;
+                cur.canContinue = true;
+              });
             }}
             onOpenModels={() => setModal('models')}
             onSelectPermission={async (mode) => {
@@ -1133,7 +1258,7 @@ export function App() {
                     const skCount = plug?.skills?.length ?? 0;
                     const mcpCount = plug?.mcp_servers?.length ?? 0;
                     const summary = `${skCount} skill(s), ${mcpCount} tool(s)/MCP(s) added`;
-                    setEntries((prev) => [
+                    updateSessionEntries(sessionIdRef.current, (prev) => [
                       ...prev,
                       {
                         id: nextId('p'),
@@ -1154,10 +1279,11 @@ export function App() {
               else if (cmd === '/automation') setModal('automations');
               else if (cmd === '/config') setModal('settings');
               else if (cmd === '/recap') {
+                const targetSid = sessionIdRef.current;
                 try {
-                  const r = await api.requestRecap(sessionId, { force: true });
+                  const r = await api.requestRecap(targetSid, { force: true });
                   if (r?.recap) {
-                    setEntries((prev) => [...prev, { id: nextId('recap'), kind: 'recap', text: r.recap || '' }]);
+                    updateSessionEntries(targetSid, (prev) => [...prev, { id: nextId('recap'), kind: 'recap', text: r.recap || '' }]);
                   } else {
                     pushToast('No completed turn to recap yet', 'info');
                   }
@@ -1166,29 +1292,31 @@ export function App() {
                 }
               }
               else if (cmd === '/new') startNewSession();
-              else if (cmd === '/clear') setEntries([]);
+              else if (cmd === '/clear') updateSessionEntries(sessionIdRef.current, () => []);
               else if (cmd === '/reload') {
+                const targetSid = sessionIdRef.current;
                 const r = await api.reload(true).catch((e) => ({ ok: false, error: String(e) }));
-                setEntries((prev) => [...prev, { id: nextId('r'), kind: 'assistant', text: `Hot reload: \`${JSON.stringify(r)}\`` }]);
+                updateSessionEntries(targetSid, (prev) => [...prev, { id: nextId('r'), kind: 'assistant', text: `Hot reload: \`${JSON.stringify(r)}\`` }]);
                 pushToast(r.ok ? 'Runtime reloaded' : 'Reload failed', r.ok ? 'ok' : 'err');
               } else {
+                const targetSid = sessionIdRef.current;
                 try {
-                  const res = await api.runSlashCommand(line, sessionId);
+                  const res = await api.runSlashCommand(line, targetSid);
                   if (res.title) {
-                    setTabs((prev) => prev.map((t) => (t.id === sessionId ? { ...t, title: res.title! } : t)));
+                    setTabs((prev) => prev.map((t) => (t.id === targetSid ? { ...t, title: res.title! } : t)));
                   }
                   if (res.new_session_id) {
-                    setTabs((prev) => [...prev, { id: res.new_session_id!, title: `Branch ${sessionId.slice(-4)}` }]);
+                    setTabs((prev) => [...prev, { id: res.new_session_id!, title: `Branch ${targetSid.slice(-4)}` }]);
                     void resumeSession(res.new_session_id);
                   }
                   if (res.output) {
-                    setEntries((prev) => [...prev, { id: nextId('c'), kind: 'assistant', text: res.output, timestamp: Date.now() }]);
+                    updateSessionEntries(targetSid, (prev) => [...prev, { id: nextId('c'), kind: 'assistant', text: res.output, timestamp: Date.now() }]);
                   }
                   if (res.run_prompt) {
                     if (res.run_prompt.trim().startsWith('/')) {
-                      const sub = await api.runSlashCommand(res.run_prompt.trim(), sessionId);
+                      const sub = await api.runSlashCommand(res.run_prompt.trim(), targetSid);
                       if (sub.output) {
-                        setEntries((prev) => [...prev, { id: nextId('c'), kind: 'assistant', text: sub.output, timestamp: Date.now() }]);
+                        updateSessionEntries(targetSid, (prev) => [...prev, { id: nextId('c'), kind: 'assistant', text: sub.output, timestamp: Date.now() }]);
                       }
                       if (sub.run_prompt) {
                         void sendPrompt(sub.run_prompt, []);

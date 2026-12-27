@@ -25,7 +25,7 @@ __all__ = [
     "get_provider",
 ]
 
-__version__ = "0.4.7"
+__version__ = "0.4.8"
 
 if TYPE_CHECKING:
     from .core.agent import Agent

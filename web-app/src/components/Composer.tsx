@@ -85,6 +85,7 @@ export function Composer({
   queuedImages,
   onConsumeQueuedImages,
   streaming,
+  streamStartedAt,
   onSend,
   onContinue,
   onCancel,
@@ -106,6 +107,7 @@ export function Composer({
   queuedImages?: ImagePayload[];
   onConsumeQueuedImages?: () => void;
   streaming: boolean;
+  streamStartedAt?: number | null;
   onSend: (text: string, images: ImagePayload[]) => void;
   onContinue: () => void;
   onCancel: () => void;
@@ -126,12 +128,13 @@ export function Composer({
       setElapsedSec(0);
       return;
     }
-    const startedAt = Date.now();
+    const startedAt = streamStartedAt || Date.now();
+    setElapsedSec(Math.max(0, (Date.now() - startedAt) / 1000));
     const id = window.setInterval(() => {
-      setElapsedSec((Date.now() - startedAt) / 1000);
+      setElapsedSec(Math.max(0, (Date.now() - startedAt) / 1000));
     }, 100);
     return () => window.clearInterval(id);
-  }, [streaming]);
+  }, [streaming, streamStartedAt]);
   const [openMenu, setOpenMenu] = useState<null | 'permission' | 'thinking'>(null);
   const fileRef = useRef<HTMLInputElement>(null);
   const wrapRef = useRef<HTMLDivElement>(null);

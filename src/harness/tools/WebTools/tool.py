@@ -207,7 +207,7 @@ def make_web_fetch_tool(
             req = urllib.request.Request(
                 target,
                 headers={
-                    "User-Agent": "Mozilla/5.0 (compatible; micro-harness/0.2)",
+                    "User-Agent": "Mozilla/5.0 (compatible; ZeroHarness/0.4)",
                     "Accept": "text/html,application/xhtml+xml,application/json,text/plain;q=0.9,*/*;q=0.8",
                 },
             )
@@ -237,7 +237,7 @@ def make_web_fetch_tool(
         },
         timeout_seconds=timeout_seconds + 5.0,
         access="read",
-        defer_loading=True,
+        defer_loading=False,
     )
 
 
@@ -267,7 +267,7 @@ def make_web_search_tool(
             "required": ["query"],
         },
         access="read",
-        defer_loading=True,
+        defer_loading=False,
     )
 
 
@@ -300,6 +300,13 @@ class _DDGParser(HTMLParser):
                 qs = parse_qs(urlsplit(href).query)
                 if qs.get("uddg"):
                     href = unquote(qs["uddg"][0])
+            href_l = href.lower()
+            if (
+                "duckduckgo.com/y.js" in href_l
+                or "ad_domain=" in href_l
+                or "bing.com/aclick" in href_l
+            ):
+                return
             self.results.append(
                 {
                     "title": re.sub(r"\s+", " ", "".join(self._cur_title)).strip(),
@@ -328,7 +335,7 @@ def make_builtin_web_search_tool(*, timeout_seconds: float = 15.0) -> ToolSpec:
         def _fetch() -> list[dict[str, Any]]:
             req = urllib.request.Request(
                 url,
-                headers={"User-Agent": "Mozilla/5.0 (compatible; micro-harness/0.2)"},
+                headers={"User-Agent": "Mozilla/5.0 (compatible; ZeroHarness/0.4)"},
             )
             with urllib.request.urlopen(req, timeout=timeout_seconds) as resp:
                 raw = resp.read(512_000).decode("utf-8", errors="replace")

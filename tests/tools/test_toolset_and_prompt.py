@@ -53,6 +53,8 @@ def test_runtime_wires_full_builtin_toolset(tmp_path: pathlib.Path) -> None:
         "glob_files",
         "grep_text",
         "run_shell",
+        "web_search",
+        "web_fetch",
         "todo_write",
         "todo_read",
         "tool_search",
@@ -64,3 +66,41 @@ def test_runtime_wires_full_builtin_toolset(tmp_path: pathlib.Path) -> None:
         "wait_for_subagent",
     }
     assert expected.issubset(seen_tool_names), f"Missing tools: {expected - seen_tool_names}"
+
+
+def test_dynamic_tool_guidance_and_ddg_ad_filter_and_tool_search_schemas() -> None:
+    import json
+    from harness.context.prompts import assemble_system_prompt
+    from harness.tools.base import ToolSpec
+    from harness.tools.registry import ToolRegistry
+    from harness.tools.tool_search import make_tool_search_tool
+    from harness.tools.WebTools.tool import _DDGParser
+
+    assembled = assemble_system_prompt(DEFAULT_SYSTEM_PROMPT, {"web_search", "web_fetch", "run_shell"})
+    assert "Active tools:" in assembled
+    assert "`web_search`" in assembled
+    assert "${MH_TOOL_GUIDANCE}" not in assembled
+
+    parser = _DDGParser()
+    parser.feed(
+        '<a class="result__a" href="https://duckduckgo.com/y.js?ad_domain=example.com">Sponsored Ad</a>'
+        '<a class="result__a" href="https://github.com/TrixSec/">TrixSec GitHub</a>'
+    )
+    assert len(parser.results) == 1
+    assert parser.results[0]["url"] == "https://github.com/TrixSec/"
+
+    reg = ToolRegistry()
+    reg.register(
+        ToolSpec(
+            name="demo_deferred",
+            fn=lambda x: x,
+            description="Demo deferred tool",
+            parameters={"type": "object", "properties": {"x": {"type": "string"}}, "required": ["x"]},
+            defer_loading=True,
+        )
+    )
+    ts = make_tool_search_tool(reg)
+    res = json.loads(ts.fn(query="select:demo_deferred"))
+    assert res["activated"] == ["demo_deferred"]
+    assert res["schemas"][0]["name"] == "demo_deferred"
+    assert "x" in res["schemas"][0]["parameters"]["properties"]

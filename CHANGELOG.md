@@ -2,6 +2,16 @@
 
 All notable changes to **ZeroHarness** (`zeroharness`) by **TrixSec** are documented in this file.
 
+## [0.4.8] - 2026-12-27
+
+### Fixed
+- **Per-session Web UI isolation (`App.tsx`, `Composer.tsx`)**:
+  - Isolated streaming state, entries, thinking/tool steps, elapsed timer, abort controllers, pending questions, todos, and live metrics per `sessionId` so starting a new session or switching tabs while another session is running never leaks events or working status across sessions.
+  - Background sessions keep streaming cleanly in memory and resume live seamlessly when switching back to their tab; Stop cancels only the active tab's run.
+- **Eager web tools, ad filtering, and tool-search schemas (`WebTools/tool.py`, `ToolSearchTool/tool.py`, `prompts.py`, `MemoryTool/tool.py`)**:
+  - Loaded `web_search` and `web_fetch` eagerly (`defer_loading=False`), filtered DuckDuckGo/Bing ad redirect URLs, and returned full JSON schemas from `tool_search`.
+  - Restored `${MH_TOOL_GUIDANCE}` in `DEFAULT_SYSTEM_PROMPT`, removed refusal-priming phrasing at the top of the system prompt, and updated the memory recall guard to honor `feedback` and `user` preferences directly.
+
 ## [0.4.7] - 2026-12-27
 
 ### Fixed
