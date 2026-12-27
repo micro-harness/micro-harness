@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="assets/logo.svg" alt="ZeroHarness" width="540" />
+  <img src="https://raw.githubusercontent.com/zeroharness-ai/zeroharness/main/assets/zeroharness-logo.svg" alt="ZeroHarness" width="540" />
 </p>
 
 # ZeroHarness v0.4.0 - Developer Preview

@@ -1,0 +1,35 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512" fill="none">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="512" y2="512" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#11141A"/>
+      <stop offset="100%" stop-color="#080A0D"/>
+    </linearGradient>
+    <linearGradient id="accent" x1="96" y1="96" x2="416" y2="416" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#38BDF8"/>
+      <stop offset="50%" stop-color="#10B981"/>
+      <stop offset="100%" stop-color="#22C55E"/>
+    </linearGradient>
+    <radialGradient id="glow" cx="50%" cy="50%" r="50%">
+      <stop offset="0%" stop-color="#22C55E" stop-opacity="0.22"/>
+      <stop offset="100%" stop-color="#22C55E" stop-opacity="0"/>
+    </radialGradient>
+  </defs>
+
+  <!-- Base obsidian squircle -->
+  <rect x="16" y="16" width="480" height="480" rx="108" fill="url(#bg)" stroke="#1E242E" stroke-width="6"/>
+  <circle cx="256" cy="256" r="190" fill="url(#glow)"/>
+
+  <!-- Precision modular harness frame (4 corner brackets) -->
+  <path d="M128 184V140C128 133.373 133.373 128 140 128H184" stroke="#2D3748" stroke-width="10" stroke-linecap="round"/>
+  <path d="M328 128H372C378.627 128 384 133.373 384 140V184" stroke="#2D3748" stroke-width="10" stroke-linecap="round"/>
+  <path d="M384 328V372C384 378.627 378.627 384 372 384H328" stroke="#2D3748" stroke-width="10" stroke-linecap="round"/>
+  <path d="M184 384H140C133.373 384 128 378.627 128 372V328" stroke="#2D3748" stroke-width="10" stroke-linecap="round"/>
+
+  <!-- Geometric ZeroHarness Z Monogram -->
+  <path d="M166 172H346L166 340H346" stroke="url(#accent)" stroke-width="38" stroke-linecap="round" stroke-linejoin="round"/>
+
+  <!-- Precision execution nodes -->
+  <circle cx="346" cy="172" r="16" fill="#F8FAFC"/>
+  <circle cx="166" cy="340" r="16" fill="#22C55E"/>
+  <circle cx="166" cy="340" r="28" stroke="#22C55E" stroke-opacity="0.35" stroke-width="4"/>
+</svg>
