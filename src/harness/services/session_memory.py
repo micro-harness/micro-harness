@@ -139,7 +139,7 @@ CRITICAL RULES:
 
 
 def session_memory_path(storage_dir: pathlib.Path | None, session_id: str) -> pathlib.Path:
-    base = (storage_dir or (pathlib.Path.cwd() / ".micro_harness_data")) / "session_memory"
+    base = (storage_dir or (pathlib.Path.home() / ".zeroharness")) / "session_memory"
     base.mkdir(parents=True, exist_ok=True)
     safe_id = re.sub(r"[^A-Za-z0-9_.-]+", "_", session_id)
     return base / f"{safe_id}.md"

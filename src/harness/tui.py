@@ -365,7 +365,7 @@ def main(argv: list[str] | None = None) -> int:
     _load_local_env()
     parser = argparse.ArgumentParser(prog="zeroharness-tui", description="Interactive TUI for ZeroHarness")
     parser.add_argument("--model", default="nvidia:qwen/qwen4-35b-a3b", help="Model spec (e.g. nvidia:qwen/qwen4-35b-a3b)")
-    parser.add_argument("--storage", default="./.zeroharness_data", help="Directory for persistent SQLite memory")
+    parser.add_argument("--storage", default=str(pathlib.Path.home() / ".zeroharness"), help="Directory for persistent SQLite memory")
     parser.add_argument("--workspace", default=None, help="Workspace root directory")
     parser.add_argument("--session", default=None, help="Session ID to resume or create")
     parser.add_argument("--permission", default="workspace-write", help="read-only | workspace-write | full-access")

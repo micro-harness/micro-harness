@@ -110,10 +110,6 @@ class SSEServer:
         return self._custom_store
 
     def _resolve_env_path(self) -> pathlib.Path:
-        ws = getattr(self.runtime, "_workspace_root", None) or pathlib.Path.cwd()
-        ws_env = pathlib.Path(ws) / ".env"
-        if ws_env.is_file():
-            return ws_env
         storage = getattr(self.runtime, "_storage_path", None)
         if storage is not None:
             return pathlib.Path(storage) / ".env"
@@ -453,12 +449,13 @@ class SSEServer:
                     self.default_agent = self.default_agent.with_model(new_model)
                     self.runtime.set_active_model(new_model, session_id=payload.get("session_id"))
                 if "api_key" in payload and payload.get("provider"):
-                    import os
                     from ..providers.catalog import get_provider
+                    from ..providers.oauth import upsert_dotenv_values
 
                     prof = get_provider(str(payload["provider"]))
                     if prof and prof.env:
-                        os.environ[prof.env[0]] = str(payload["api_key"])
+                        upsert_dotenv_values(self._resolve_env_path(), {prof.env[0]: str(payload["api_key"]).strip()})
+                        self._live_models_cache.clear()
                 self._persist_settings()
                 model_spec = str(self.default_agent.model) if self.default_agent is not None else ""
                 provider_id, model_id = (model_spec.split(":", 1) if ":" in model_spec else ("", model_spec))

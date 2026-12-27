@@ -159,8 +159,13 @@ def build_server_arg_parser(
 async def _serve(args: argparse.Namespace) -> int:
     import json
 
+    storage_dir = pathlib.Path(args.storage)
+    # Load storage-scoped .env (e.g. ~/.zeroharness/.env) so UI-saved keys always survive restarts & upgrades
+    for k, v in _read_dotenv(storage_dir / ".env").items():
+        os.environ.setdefault(k, v)
+
     saved: dict[str, object] = {}
-    settings_path = pathlib.Path(args.storage) / "ui_settings.json"
+    settings_path = storage_dir / "ui_settings.json"
     if settings_path.is_file():
         try:
             saved = json.loads(settings_path.read_text(encoding="utf-8"))

@@ -2,6 +2,14 @@
 
 All notable changes to **ZeroHarness** (`zeroharness`) by **TrixSec** are documented in this file.
 
+## [0.4.6] - 2026-12-27
+
+### Fixed
+- **Persistent global provider credentials & storage (`streaming/server.py`, `server.py`, `oauth.py`, `session_memory.py`, `tui.py`)**:
+  - `POST /settings` now writes API keys to `<storage>/.env` (`~/.zeroharness/.env` by default) instead of keeping them only in process RAM.
+  - `_resolve_env_path()` always persists UI-configured keys to `<storage>/.env` and `_serve()` loads `<storage>/.env` on boot so keys, OAuth tokens, sessions, and settings survive upgrades and directory switches.
+  - Unified all fallback storage paths (`OAuthProviderManager`, `CustomProviderStore`, `session_memory`, and `tui.py`) to `~/.zeroharness`.
+
 ## [0.4.5] - 2026-12-27
 
 ### Fixed

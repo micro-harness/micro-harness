@@ -304,7 +304,7 @@ class OAuthProviderManager:
     """Manages OAuth sign-in, token persistence, refresh, and live model discovery for OAuth providers."""
 
     def __init__(self, storage_dir: pathlib.Path | None = None) -> None:
-        base = pathlib.Path(storage_dir) if storage_dir else (pathlib.Path.cwd() / ".micro_harness_data")
+        base = pathlib.Path(storage_dir) if storage_dir else (pathlib.Path.home() / ".zeroharness")
         self._dir = base / "oauth"
         self._states: dict[str, OAuthFlowState] = {
             p["id"]: OAuthFlowState(provider_id=p["id"]) for p in OAUTH_PROVIDER_DEFS
@@ -816,7 +816,7 @@ class CustomProviderStore:
     """Persists user-defined OpenAI-compatible custom providers (Ollama, LM Studio, vLLM, gateways)."""
 
     def __init__(self, storage_dir: pathlib.Path | None = None) -> None:
-        base = pathlib.Path(storage_dir) if storage_dir else (pathlib.Path.cwd() / ".micro_harness_data")
+        base = pathlib.Path(storage_dir) if storage_dir else (pathlib.Path.home() / ".zeroharness")
         self._path = base / "custom_providers.json"
 
     def list(self) -> list[dict[str, Any]]:

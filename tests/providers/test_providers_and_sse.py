@@ -360,4 +360,35 @@ async def test_grounded_away_summary_recap() -> None:
     assert "Fixing CORS in server.py" in sent[-1].content
 
 
+@pytest.mark.asyncio
+async def test_settings_api_key_persists_to_storage_dotenv(tmp_path, monkeypatch) -> None:
+    import urllib.request
+
+    monkeypatch.delenv("GROQ_API_KEY", raising=False)
+    storage = tmp_path / "zh_home"
+    rt = Runtime(storage=storage)
+    server = SSEServer(rt, host="127.0.0.1", port=0)
+    host, port = await server.start()
+    try:
+        def _post(path: str, payload: dict) -> dict:
+            req = urllib.request.Request(
+                f"http://{host}:{port}{path}",
+                data=json.dumps(payload).encode("utf-8"),
+                headers={"Content-Type": "application/json"},
+                method="POST",
+            )
+            with urllib.request.urlopen(req, timeout=5) as resp:
+                return json.loads(resp.read().decode("utf-8"))
+
+        res = await asyncio.to_thread(_post, "/settings", {"provider": "groq", "api_key": "gsk_test_persist_123"})
+        assert res["ok"] is True
+        env_file = storage / ".env"
+        assert env_file.is_file()
+        assert "GROQ_API_KEY=gsk_test_persist_123" in env_file.read_text(encoding="utf-8")
+    finally:
+        monkeypatch.delenv("GROQ_API_KEY", raising=False)
+        await server.stop()
+        rt.close()
+
+
 
