@@ -11,6 +11,7 @@ from .files import handle_file_routes
 from .providers import handle_provider_routes
 from .sessions import handle_session_routes
 from .static import handle_static_routes, resolve_web_dist_dir
+from .update import handle_update_routes
 
 __all__ = [
     "handle_browser_routes",
@@ -18,5 +19,6 @@ __all__ = [
     "handle_provider_routes",
     "handle_session_routes",
     "handle_static_routes",
+    "handle_update_routes",
     "resolve_web_dist_dir",
 ]

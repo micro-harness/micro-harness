@@ -286,4 +286,41 @@ async def test_sse_server_serves_bundled_web_ui(tmp_path) -> None:
         rt.close()
 
 
+@pytest.mark.asyncio
+async def test_update_status_route_and_semver(tmp_path, monkeypatch) -> None:
+    import urllib.request
+    from harness.streaming.routes import update as update_mod
+
+    assert update_mod.is_newer_version("0.4.3", "0.4.2") is True
+    assert update_mod.is_newer_version("0.10.0", "0.4.2") is True
+    assert update_mod.is_newer_version("0.4.2", "0.4.2") is False
+    assert update_mod.is_newer_version("0.4.1", "0.4.2") is False
+
+    update_mod._STATUS_CACHE = None
+    monkeypatch.setattr(
+        update_mod,
+        "fetch_latest_pypi_version",
+        lambda timeout=4.0: ("9.9.9", "https://pypi.org/project/zeroharness/9.9.9/", ""),
+    )
+
+    rt = Runtime(storage=tmp_path / "data")
+    server = SSEServer(rt, host="127.0.0.1", port=0)
+    host, port = await server.start()
+    try:
+        def _get(path: str) -> dict:
+            with urllib.request.urlopen(f"http://{host}:{port}{path}", timeout=5) as resp:
+                return json.loads(resp.read().decode("utf-8"))
+
+        st = await asyncio.to_thread(_get, "/update/status?force=1")
+        assert st["latest_version"] == "9.9.9"
+        assert st["update_available"] is True
+
+        hlth = await asyncio.to_thread(_get, "/health")
+        assert hlth["ok"] is True and isinstance(hlth.get("version"), str)
+    finally:
+        update_mod._STATUS_CACHE = None
+        await server.stop()
+        rt.close()
+
+
 

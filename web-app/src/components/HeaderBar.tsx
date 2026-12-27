@@ -6,10 +6,20 @@ export interface TabItem {
   title: string;
 }
 
+export interface UpdateBannerInfo {
+  current_version: string;
+  latest_version: string | null;
+  update_available: boolean;
+  release_url?: string;
+}
+
 export function HeaderBar({
   tabs,
   activeId,
   status,
+  updateInfo,
+  updatePhase = 'idle',
+  onApplyUpdate,
   onSelectTab,
   onCloseTab,
   onNewSession,
@@ -23,6 +33,9 @@ export function HeaderBar({
   tabs: TabItem[];
   activeId: string;
   status: 'online' | 'streaming' | 'offline';
+  updateInfo?: UpdateBannerInfo | null;
+  updatePhase?: 'idle' | 'updating' | 'restarting';
+  onApplyUpdate?: () => void;
   onSelectTab: (id: string) => void;
   onCloseTab: (id: string) => void;
   onNewSession: () => void;
@@ -52,9 +65,9 @@ export function HeaderBar({
               </linearGradient>
             </defs>
             <rect x="16" y="16" width="480" height="480" rx="108" fill="#11141A" stroke="#2D3748" strokeWidth="14" />
-            <path d="M156 332V188L256 276L356 188V332" stroke="url(#mhLogoGrad)" strokeWidth="38" strokeLinecap="round" strokeLinejoin="round" />
-            <path d="M222 332L256 298L290 332" stroke="#F8FAFC" strokeWidth="24" strokeLinecap="round" strokeLinejoin="round" />
-            <circle cx="256" cy="186" r="20" fill="#22C55E" />
+            <path d="M166 172H346L166 340H346" stroke="url(#mhLogoGrad)" strokeWidth="42" strokeLinecap="round" strokeLinejoin="round" />
+            <circle cx="346" cy="172" r="18" fill="#F8FAFC" />
+            <circle cx="166" cy="340" r="18" fill="#22C55E" />
           </svg>
           <span>zero<span className="brand-dim">harness</span></span>
         </div>
@@ -74,6 +87,28 @@ export function HeaderBar({
         </button>
       </div>
       <div className="header-right">
+        {(updateInfo?.update_available || updatePhase !== 'idle') && (
+          <button
+            type="button"
+            className={`update-pill${updatePhase !== 'idle' ? ' busy' : ''}`}
+            disabled={updatePhase !== 'idle'}
+            title={
+              updateInfo?.latest_version
+                ? `ZeroHarness v${updateInfo.latest_version} available (current v${updateInfo.current_version}) — click to update & restart`
+                : 'Update ZeroHarness'
+            }
+            onClick={onApplyUpdate}
+          >
+            <span className="update-pill-dot" />
+            <span>
+              {updatePhase === 'updating'
+                ? 'Updating…'
+                : updatePhase === 'restarting'
+                  ? 'Restarting…'
+                  : `v${updateInfo?.latest_version} · Update`}
+            </span>
+          </button>
+        )}
         <span className={`status-dot${status === 'offline' ? ' offline' : status === 'streaming' ? ' streaming' : ''}`} title={status} />
         <button
           className="icon-btn"

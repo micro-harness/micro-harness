@@ -5,7 +5,7 @@ import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } fro
 import { HarnessApi } from './api';
 import type { BrowserState } from './components/BrowserPanel';
 import { Composer } from './components/Composer';
-import { HeaderBar, type TabItem } from './components/HeaderBar';
+import { HeaderBar, type TabItem, type UpdateBannerInfo } from './components/HeaderBar';
 import { MessageItem } from './components/MessageItem';
 import { QuestionCard, type PendingQuestionState } from './components/QuestionCard';
 import { SettingsModal, type ModalView } from './components/SettingsModal';
@@ -71,6 +71,8 @@ export function App() {
   const [rightPanel, setRightPanel] = useState<null | 'browser' | 'files'>(null);
   const [showProvidersPage, setShowProvidersPage] = useState(false);
   const [hasConfiguredProvider, setHasConfiguredProvider] = useState(true);
+  const [updateInfo, setUpdateInfo] = useState<UpdateBannerInfo | null>(null);
+  const [updatePhase, setUpdatePhase] = useState<'idle' | 'updating' | 'restarting'>('idle');
   const [browserState, setBrowserState] = useState<BrowserState | null>(null);
   const [modal, setModal] = useState<ModalView>(null);
   const [toasts, setToasts] = useState<ToastItem[]>([]);
@@ -131,6 +133,63 @@ export function App() {
   }, [api]);
 
   useEffect(() => { void refreshMeta(); }, [refreshMeta]);
+
+  // Silent background PyPI update check (on load + every 30 minutes)
+  useEffect(() => {
+    let alive = true;
+    const check = () => {
+      void api.updateStatus().then((res) => {
+        if (alive && res) setUpdateInfo(res);
+      }).catch(() => {});
+    };
+    check();
+    const timer = window.setInterval(check, 30 * 60 * 1000);
+    return () => {
+      alive = false;
+      window.clearInterval(timer);
+    };
+  }, [api]);
+
+  const handleApplyUpdate = useCallback(async () => {
+    if (updatePhase !== 'idle') return;
+    const targetVer = updateInfo?.latest_version || 'latest';
+    const prevVer = updateInfo?.current_version || '';
+    setUpdatePhase('updating');
+    pushToast(`Updating ZeroHarness to v${targetVer}…`, 'info');
+    try {
+      const res = await api.applyUpdate();
+      if (!res?.ok) {
+        setUpdatePhase('idle');
+        pushToast(res?.error || 'Update failed', 'err');
+        return;
+      }
+      setUpdatePhase('restarting');
+      setStatus('offline');
+      pushToast(`Installed v${res.to_version || targetVer} — restarting server & UI…`, 'ok');
+
+      // Wait briefly for the old process to close its socket, then poll /health until the upgraded server is up
+      const deadline = Date.now() + 60_000;
+      let sawDown = false;
+      await new Promise((r) => window.setTimeout(r, 900));
+      while (Date.now() < deadline) {
+        try {
+          const h = await api.health();
+          if (h?.ok && (sawDown || (h.version && prevVer && h.version !== prevVer))) {
+            window.location.reload();
+            return;
+          }
+        } catch {
+          sawDown = true;
+        }
+        await new Promise((r) => window.setTimeout(r, 600));
+      }
+      // Fallback reload if server restarted faster than our first probe
+      window.location.reload();
+    } catch (err) {
+      setUpdatePhase('idle');
+      pushToast(`Update failed: ${String(err)}`, 'err');
+    }
+  }, [api, pushToast, updateInfo, updatePhase]);
 
   useEffect(() => {
     const el = transcriptRef.current;
@@ -813,6 +872,9 @@ export function App() {
         tabs={tabs}
         activeId={sessionId}
         status={streaming ? 'streaming' : status}
+        updateInfo={updateInfo}
+        updatePhase={updatePhase}
+        onApplyUpdate={() => void handleApplyUpdate()}
         onSelectTab={(id) => void resumeSession(id)}
         onCloseTab={closeTab}
         onNewSession={startNewSession}

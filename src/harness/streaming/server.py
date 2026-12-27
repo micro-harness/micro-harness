@@ -30,6 +30,7 @@ from .routes import (
     handle_provider_routes,
     handle_session_routes,
     handle_static_routes,
+    handle_update_routes,
     resolve_web_dist_dir,
 )
 
@@ -76,12 +77,14 @@ class SSEServer:
         port: int = 8765,
         default_agent: Agent | None = None,
         web_dist: str | pathlib.Path | None = None,
+        restart_argv: list[str] | None = None,
     ) -> None:
         self.runtime = runtime
         self.host = host
         self.port = port
         self.default_agent = default_agent
         self.web_dist = resolve_web_dist_dir(web_dist)
+        self.restart_argv = list(restart_argv) if restart_argv else None
         self._server: asyncio.AbstractServer | None = None
         self._live_models_cache: dict[str, tuple[float, list[str]]] = {}
 
@@ -354,7 +357,7 @@ class SSEServer:
                     await self._send_json(writer, "401 Unauthorized", {"error": "Invalid or missing bearer token"})
                     return
 
-            # Modular domain route handlers (/files/*, /browser/*, /providers* + /models, /sessions*)
+            # Modular domain route handlers (/files/*, /browser/*, /providers* + /models, /sessions*, /update*)
             for _route_handler in (
                 handle_file_routes,
                 handle_browser_routes,
@@ -364,7 +367,12 @@ class SSEServer:
                 if await _route_handler(self, method, path, query, headers, body, reader, writer):
                     return
 
+            if await handle_update_routes(self, method, path, query, writer):
+                return
+
             if method == "GET" and path == "/health":
+                from .. import __version__
+
                 model_spec = str(self.default_agent.model) if self.default_agent is not None else ""
                 provider_id = ""
                 model_id = model_spec
@@ -378,6 +386,7 @@ class SSEServer:
                     "200 OK",
                     {
                         "ok": True,
+                        "version": __version__,
                         "last_seq": self.runtime.event_bus.last_seq,
                         "model": model_spec,
                         "provider": provider_id,

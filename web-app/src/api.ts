@@ -51,7 +51,27 @@ export class HarnessApi {
     return res.json() as Promise<T>;
   }
 
-  health() { return this.get<{ ok: boolean } & Partial<SettingsData>>('/health'); }
+  health() { return this.get<{ ok: boolean; version?: string } & Partial<SettingsData>>('/health'); }
+  updateStatus(force = false) {
+    return this.get<{
+      current_version: string;
+      latest_version: string | null;
+      update_available: boolean;
+      release_url: string;
+      install_mode: string;
+      updating: boolean;
+      error?: string;
+    }>(`/update/status${force ? '?force=1' : ''}`);
+  }
+  applyUpdate() {
+    return this.post<{
+      ok: boolean;
+      restarting?: boolean;
+      from_version?: string;
+      to_version?: string;
+      error?: string;
+    }>('/update/apply', {});
+  }
   settings() { return this.get<SettingsData>('/settings'); }
   updateSettings(patch: Record<string, unknown>) { return this.post<SettingsData>('/settings', patch); }
   sessions() { return this.get<{ sessions: SessionInfo[] }>('/sessions'); }

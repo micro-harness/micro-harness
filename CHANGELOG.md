@@ -2,11 +2,21 @@
 
 All notable changes to **ZeroHarness** (`zeroharness`) by **TrixSec** are documented in this file.
 
+## [0.4.3] - 2026-12-27
+
+### Added
+- **In-app update indicator & one-click auto-restart (`GET /update/status`, `POST /update/apply`, `HeaderBar.tsx`)**: Silently checks PyPI for newer `zeroharness` releases, displays a subtle `vX.Y.Z · Update` pill in the Web UI header, runs `pip install --upgrade zeroharness`, cleanly releases the socket and respawns the backend (`--no-open`), and automatically reloads the Web UI once the upgraded server is online.
+- **Health version field**: `GET /health` now returns the active runtime `version`.
+
+### Changed
+- Updated header inline brand icon to the ZeroHarness **Z** monogram.
+- Cleaned up marketing phrasing across `README.md`, `CHANGELOG.md`, `pyproject.toml`, and `docs/cookbook.md` to focus strictly on harness architecture and runtime capabilities.
+
 ## [0.4.2] - 2026-12-27
 
 ### Added
-- **Global persistent storage (`~/.zeroharness/`)**: Default `--storage` and `.env` credential resolution now persist OAuth logins, saved API keys, settings, and sessions globally across any working directory.
-- **Smart default model auto-selection**: Automatically picks a ready model from any connected OAuth or configured cloud provider on startup.
+- **Global persistent storage (`~/.zeroharness/`)**: Default `--storage` and `.env` credential resolution now persist provider credentials, settings, and sessions globally across any working directory.
+- **Smart default model auto-selection**: Automatically picks a ready model from any configured provider on startup.
 - **First-run Web UI onboarding CTA**: Displays a `"Connect a provider to start ->"` action on the empty Welcome screen when no providers are configured yet.
 
 ### Fixed
@@ -22,9 +32,9 @@ All notable changes to **ZeroHarness** (`zeroharness`) by **TrixSec** are docume
 ### Added
 - **Rebrand to ZeroHarness (`zeroharness`)**: Renamed package, CLI entrypoints (`zeroharness`, `zeroharness-web`, `zeroharness-server`, `zeroharness-tui`), GitHub links (`zeroharness-ai/zeroharness`), Web UI title/wordmarks, and SVG brand assets (`assets/logo.svg`, `assets/logo-mark.svg`).
 - **One-Command Web UI Launcher (`zeroharness web` / `zeroharness-web`)**: Serves the pre-built React Web UI directly from `SSEServer` on a single port (`src/harness/streaming/routes/static.py`), auto-picks the next free port if busy, and opens the browser automatically (zero Node.js required for PyPI installs; `--dev` mode spawns Vite HMR alongside the backend).
-- **Vanta Black Web UI (`web-app/`)**:
-  - Full-screen seamless flowing dot-field canvas background on pure `#000000` OLED dark tokens with frosted composer and monochrome **Working** status pill.
-  - **Native Providers Modal (`ProvidersPage.tsx`)**: Connect OAuth accounts (**GitHub Copilot** RFC 8628 device flow & **OpenAI / ChatGPT Codex** PKCE/device flow with live model & reasoning-level discovery), manage 225+ cloud API keys written directly to `.env`, and add custom OpenAI-compatible endpoints.
+- **Bundled React Web UI (`web-app/`)**:
+  - Code-split OLED dark UI with frosted composer and monochrome **Working** status pill.
+  - **Unified Providers Modal (`ProvidersPage.tsx`)**: Configure provider accounts, `.env` keys, and custom OpenAI-compatible endpoints with live model and reasoning-level discovery.
   - **Real-Time WebSocket Live Browser (`GET /browser/ws`, `GET /browser/stream`, `BrowserPanel.tsx`)**: Hardware-composited CDP `Page.startScreencast` over a full-duplex `TCP_NODELAY` WebSocket into a latest-frame-only `ImageBitmap` canvas with click/drag/hover/wheel, `Ctrl+V`/`Ctrl+A`/`Ctrl+C`/`Ctrl+Z` forwarding, resize sync, and one-click **Send to chat** screenshot attachment.
   - **Workspace File Explorer, Markdown/Code Viewer & Live Editor (`GET /files/tree`, `GET /files/read`, `POST /files/write`, `POST /files/create`, `FileExplorerPanel.tsx`)**: Lazy folder tree, recursive filename search, YAML frontmatter + GFM + KaTeX + interactive Mermaid SVG Markdown renderer, zero-dep syntax highlighting with line numbers and in-file find (`Ctrl+F`), live syntax-highlighted editor + Markdown split preview (`Ctrl+S` save), and automatic `file.changed` SSE sync when the agent modifies open files.
   - **Sidebar Quick-Nav & Session Management**: Pinned, Recents (8 + expandable overflow), Archived, and live Subagents sections with outside-sidebar row-tracking context menu (Pin, Rename, Copy transcript, Copy ID, Fork, Open in new tab, Archive, Delete) plus native OS File Explorer workspace picker (`POST /workspace/pick`).
@@ -111,7 +121,7 @@ All notable changes to **ZeroHarness** (`zeroharness`) by **TrixSec** are docume
 
 ### Added
 - **Zero-dependency Python agent runtime (`microharness`)**: Pure stdlib (`dependencies = []`, Python `3.11+`) kernel, CLI, and `asyncio` SSE/REST server.
-- **225 built-in providers / 1,708 models**: Lazy `O(1)` catalog loader with OpenAI-compatible, native Anthropic, and native Google transports, live `{base_url}/models` discovery (5-minute cache), and strict dynamic context-window resolution.
+- **Provider-agnostic multi-transport catalog**: Lazy `O(1)` catalog loader with OpenAI-compatible, native Anthropic, and native Google transports, live `{base_url}/models` discovery (5-minute cache), and strict dynamic context-window resolution.
 - **SQLite session & memory store**: WAL + FTS5 full-text search, bounded BFS knowledge graph, temporal validity, JSONL export/import, and `revert_to_user_turn()` for message rewind and retry.
 - **ReAct loop with mid-turn dynamism**: Per-step live model switching (`model.selection`), live tool registry refresh, mid-turn skill injection (`POST /sessions/{id}/inject-skill`), and `continue_run: true` resumption.
 - **Non-blocking swarm delegation**: Fork/join subagents (`spawn_subagent`, `check_subagent`, `wait_for_subagent`) with automatic `<subagent_completion>` steering on `agent/pre-step`.

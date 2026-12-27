@@ -16,7 +16,7 @@ async def main():
     rt = Runtime(storage="./data")
     agent = Agent(
         id="dev",
-        model="nvidia:qwen/qwen4-35b-a3b",  # or any of 225+ catalog providers
+        model="nvidia:qwen/qwen4-35b-a3b",  # or any catalog provider
         instructions=DEFAULT_SYSTEM_PROMPT,
     )
     res = await rt.run(agent, "Explain SQLite WAL in one sentence.", session_id="s1")
@@ -26,7 +26,7 @@ async def main():
 asyncio.run(main())
 ```
 
-### 2. Inspect the 225+ Built-in Provider Catalog
+### 2. Inspect the Built-in Provider Catalog
 ```python
 from harness import get_provider, list_providers
 
@@ -139,7 +139,7 @@ HTTP endpoints:
 |---|---|
 | `GET /health` | Readiness + `last_seq` |
 | `GET /presets` | `Read Only`, `Workspace Write`, `Full access` metadata |
-| `GET /providers?q=nvidia` | Search the 225+ built-in provider catalog |
+| `GET /providers?q=nvidia` | Search the built-in provider catalog |
 | `GET /sessions` | List persisted sessions |
 | `GET /sessions/{id}/history` | Hydrate messages + active permission policy |
 | `POST /sessions/{id}/permission` | Body `{"mode": "read-only"}` |

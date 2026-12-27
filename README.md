@@ -2,11 +2,11 @@
   <img src="https://raw.githubusercontent.com/zeroharness-ai/zeroharness/main/assets/zeroharness-logo.svg" alt="ZeroHarness" width="540" />
 </p>
 
-# ZeroHarness v0.4.2 - Developer Preview
+# ZeroHarness v0.4.3 - Developer Preview
 
-> **WARNING - Developer Preview (Breaking Changes Possible):** `zeroharness` (`v0.4.2`) ships the **zero-dependency Python agent runtime**, **Vanta Black React Web UI**, and **zero-dependency TypeScript TUI**. Public Python APIs, REST/SSE/WebSocket event schemas, SQLite storage layout, tool signatures, and CLI flags may evolve before `v1.0.0`.
+> **WARNING - Developer Preview (Breaking Changes Possible):** `zeroharness` (`v0.4.3`) ships the **zero-dependency Python agent runtime**, **bundled local Web UI**, and **zero-dependency TypeScript TUI**. Public Python APIs, REST/SSE/WebSocket event schemas, SQLite storage layout, tool signatures, and CLI flags may evolve before `v1.0.0`.
 
-Ultra-lightweight, zero-dependency Python agent runtime by **TrixSec** with 225+ built-in providers + OAuth logins, Vanta Black Web UI with live WebSocket CDP browser & workspace file explorer/editor, grounded non-hallucinating `MEMORY.md`, deferred `tool_search`, blocking `ask_user` prompts, non-blocking swarm delegation with live steering, idle session recaps, per-model effort tiers, Mirage image perception, Intelligent UI, SSE/REST streaming, and a zero-dependency TypeScript TUI.
+Ultra-lightweight, zero-dependency Python agent runtime by **TrixSec** with grounded non-hallucinating `MEMORY.md`, cache-stable deferred `tool_search`, streaming read-only tool pre-execution, 4-pass fuzzy edits, blocking `ask_user` prompts, non-blocking swarm delegation with live steering, idle session recaps, per-model reasoning effort tiers, live WebSocket CDP browser, built-in workspace file explorer/editor, Mirage image perception, Intelligent UI, and SSE/REST streaming.
 
 [![PyPI](https://img.shields.io/pypi/v/zeroharness.svg)](https://pypi.org/project/zeroharness/)
 [![Python](https://img.shields.io/badge/python-3.11%2B-blue.svg)](https://www.python.org/)
@@ -23,11 +23,11 @@ Ultra-lightweight, zero-dependency Python agent runtime by **TrixSec** with 225+
 
 ## Highlights
 
-- **Zero required dependencies**: Pure Python stdlib core (`dependencies = []`). Node.js `22+` optional for the zero-`node_modules` TypeScript TUI or React Web UI (`web-app/`).
-- **Vanta Black Web UI (v0.4.0)**: Full-screen flowing dot-field canvas, lazy-loaded code-split bundles, unified Providers modal (OAuth for GitHub Copilot & OpenAI / ChatGPT Codex + 225+ cloud keys + custom OpenAI-compatible endpoints), full session management (pin, rename, fork, export, archive, delete), Intelligent UI rendering, and native OS file explorer workspace picker.
+- **Zero required dependencies**: Pure Python stdlib core (`dependencies = []`). Node.js `22+` only needed when developing the Web UI (`web-app/`) or running the deprecated TUI.
+- **Bundled Local Web UI (v0.4.0)**: Single-command launcher (`zeroharness web`), lazy-loaded code-split bundles, unified provider configuration, full session management (pin, rename, fork, export, archive, delete), Intelligent UI rendering, and native OS workspace picker.
 - **Real-time WebSocket Live Browser (`/browser/ws`)**: Zero-dependency full-duplex CDP screencast streaming raw JPEG frames to a GPU-decoded `ImageBitmap` canvas with `TCP_NODELAY`, hover/drag/scroll/clipboard shortcuts, and one-click **Send to chat** screenshot capture.
-- **Workspace File Explorer, Viewer & Live Editor (`/files/*`)**: Collapsible workspace tree, recursive search, Markdown renderer (frontmatter pills, GFM tables, KaTeX, syntax-highlighted code fences), syntax-highlighted code viewer with in-file find, live split/source editor (`Ctrl+S` save), and automatic `file.changed` sync on agent edits.
-- **225+ built-in providers & OAuth**: Lazy `O(1)` catalog loader with OpenAI-compatible, OpenAI Codex Responses (`summary: "detailed"`), native Anthropic (3-breakpoint ephemeral prompt caching), and native Google transports, plus model-accurate reasoning effort tiers (`resolve_model_efforts` with live API metadata precedence).
+- **Workspace File Explorer, Viewer & Live Editor (`/files/*`)**: Collapsible workspace tree, recursive search, Markdown renderer (frontmatter pills, GFM tables, KaTeX, Mermaid diagrams, syntax-highlighted code fences), syntax-highlighted code viewer with in-file find, live split/source editor (`Ctrl+S` save), and automatic `file.changed` sync on agent edits.
+- **Provider-agnostic multi-transport engine**: Lazy `O(1)` provider catalog with OpenAI-compatible keep-alive pooling, OpenAI Responses (`summary: "detailed"`), native Anthropic (3-breakpoint ephemeral prompt caching), and native Google transports, plus model-accurate reasoning effort tiers (`resolve_model_efforts` with live API metadata precedence).
 - **Deferred tool discovery (`tool_search`)**: Core file, shell, search, and interaction tools load immediately while 18+ extended tools (`web_fetch`, `web_search`, `browser`, `lsp_*`, `task_*`, `team_*`, `send_message`, `monitor`, `config_manage`, `schedule_wakeup`, MCP resources, etc.) stay deferred until requested—keeping Turn 1 context lean.
 - **Grounded, non-hallucinating `MEMORY.md` (v0.3.0)**: Dual-scope (`global` + `workspace`) typed Markdown notes (`user`, `feedback`, `project`, `reference`) with staleness tagging, bounded truncation, and zero speculative user-profile hallucination.
 - **Zero-dependency headless browser (`browser`)**: Built-in Chrome/Edge CDP driver with `@e1` accessibility snapshot refs, `click`, `fill`, `screenshot`, and JS evaluation.
@@ -46,7 +46,7 @@ Ultra-lightweight, zero-dependency Python agent runtime by **TrixSec** with 225+
 flowchart TB
     subgraph Clients["Clients & Interfaces"]
         Py["Python SDK"]
-        Web["Vanta Black React Web UI"]
+        Web["Bundled React Web UI"]
         TUI["TypeScript TUI (Zero Deps)"]
         SSE["REST / SSE / WS Clients"]
     end
@@ -75,7 +75,7 @@ flowchart TB
         Res["ResourceRecorder (CPU, RSS, Peak Py, TTFT)"]
     end
 
-    subgraph Providers["Model Catalog (225 Providers / 1,708 Models)"]
+    subgraph Providers["Provider-Agnostic Transport Layer"]
         OAI["OpenAI-Compat (Keep-Alive Pool)"]
         ANT["Anthropic Native (3-Breakpoint Cache)"]
         GGL["Google Native"]
@@ -121,7 +121,7 @@ zeroharness/
 │   ├── extensibility/     # plugins, hooks, skills, extensions, commands, hot_reload
 │   ├── telemetry/         # resources (CPU/RSS/Peak Py/TTFT), telemetry
 │   ├── architectures/     # ReAct loop (streaming read-only tool pre-execution, permission gates, recovery)
-│   ├── providers/         # 225-provider catalog, OpenAI-compat keep-alive pool, Anthropic/Google transports, cost estimator
+│   ├── providers/         # Lazy provider catalog, OpenAI-compat keep-alive pool, Anthropic/Google transports, cost estimator
 │   ├── memory/            # SQLite WAL session store, FTS5 episodic memory, consolidation
 │   ├── perception/        # Mirage image perception pipeline (SHA-256 cache)
 │   ├── swarm/             # SubagentDelegator, built-in presets (Explore/Plan/Verification), fork & worktree isolation, task board
@@ -213,7 +213,7 @@ asyncio.run(main())
 ```
 
 ### 2. One-Command Web UI (Auto-Opens Browser)
-Starts the Python backend + serves the bundled Vanta Black React Web UI on a single port (`http://127.0.0.1:8765`, auto-picking the next free port if busy) and opens it directly in your browser — **no Node.js required for end users**:
+Starts the Python backend + serves the bundled React Web UI on a single port (`http://127.0.0.1:8765`, auto-picking the next free port if busy) and opens it directly in your browser — **no Node.js required for end users**:
 ```powershell
 zeroharness web
 # or: zeroharness-web

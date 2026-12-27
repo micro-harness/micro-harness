@@ -58,6 +58,7 @@ _API_PREFIXES = (
     "commands/",
     "questions/",
     "oauth/",
+    "update/",
 )
 
 

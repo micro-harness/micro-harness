@@ -183,8 +183,35 @@ async def _serve(args: argparse.Namespace) -> int:
     if chosen_port != int(args.port) and int(args.port) != 0:
         print(f"Port {args.port} is busy — switching to http://{args.host}:{chosen_port}", flush=True)
 
+    restart_argv = [
+        "--host",
+        str(args.host),
+        "--port",
+        str(chosen_port),
+        "--storage",
+        str(args.storage),
+        "--permission",
+        str(args.permission),
+        "--coding-tools" if args.coding_tools else "--no-coding-tools",
+    ]
+    if args.model:
+        restart_argv.extend(["--model", str(args.model)])
+    if args.workspace:
+        restart_argv.extend(["--workspace", str(args.workspace)])
+    if args.mirage:
+        restart_argv.append("--mirage")
+    if getattr(args, "web_dist", None):
+        restart_argv.extend(["--web-dist", str(args.web_dist)])
+
     web_dist = resolve_web_dist_dir(getattr(args, "web_dist", None))
-    srv = SSEServer(rt, host=args.host, port=chosen_port, default_agent=agent, web_dist=web_dist)
+    srv = SSEServer(
+        rt,
+        host=args.host,
+        port=chosen_port,
+        default_agent=agent,
+        web_dist=web_dist,
+        restart_argv=restart_argv,
+    )
     host, port = await srv.start()
     await rt.automations.start(rt, agent=agent)
 
