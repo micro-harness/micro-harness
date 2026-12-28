@@ -236,11 +236,13 @@ class ExtensionManager:
                     except Exception:
                         pass
                 shutil.rmtree(dest, onerror=_handle_ro)
+            from ..core.subproc import win_no_window_kwargs
+
             cmd = ["git", "clone", "--depth", "1"]
             if branch:
                 cmd.extend(["--branch", branch])
             cmd.extend([clone_url, str(dest)])
-            proc = subprocess.run(cmd, capture_output=True, text=True, timeout=60)
+            proc = subprocess.run(cmd, capture_output=True, text=True, timeout=60, **win_no_window_kwargs())
             if proc.returncode != 0:
                 raise RuntimeError(f"git clone failed: {proc.stderr.strip() or proc.stdout.strip()}")
             target = (dest / subdir).resolve() if subdir else dest.resolve()

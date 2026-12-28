@@ -54,6 +54,9 @@ class SubagentHandle:
     status: str = "running"
     output: str = ""
     error: str = ""
+    worktree: str = ""
+    team_name: str = ""
+    fork_context: bool = False
     spawned_at: float = field(default_factory=time.perf_counter)
     finished_at: float | None = None
     wait_started_at: float | None = None
@@ -73,6 +76,12 @@ class SubagentHandle:
         return max(0.0, (self.wait_finished_at - self.wait_started_at) * 1000.0)
 
     def to_dict(self) -> dict[str, Any]:
+        verdict = ""
+        if self.output:
+            import re as _re
+            m = _re.search(r"(?m)^VERDICT:\s*(PASS|FAIL|PARTIAL)\b", self.output)
+            if m:
+                verdict = m.group(1)
         return {
             "task_id": self.task_id,
             "instance_id": self.instance_id,
@@ -83,8 +92,13 @@ class SubagentHandle:
             "elapsed_ms": round(self.elapsed_ms, 1),
             "waited_ms": round(self.waited_ms, 1),
             "session_id": self.session_id,
+            "worktree": self.worktree,
+            "team_name": self.team_name,
+            "fork_context": self.fork_context,
+            "verdict": verdict,
+            "task_preview": self.task_prompt[:200],
             "usage": self.usage,
-            "output_preview": self.output[:240],
+            "output_preview": self.output[:320],
             "error": self.error,
         }
 
@@ -237,6 +251,8 @@ class SubagentDelegator:
         wt_path_str = ""
         if (isolation or "").strip().lower() == "worktree" and getattr(self.runtime, "_workspace_root", None) is not None:
             import subprocess
+            from ..core.subproc import win_no_window_kwargs
+
             ws = self.runtime._workspace_root
             wt_dir = ws / ".micro_harness_data" / "worktrees" / tid
             wt_dir.parent.mkdir(parents=True, exist_ok=True)
@@ -247,6 +263,7 @@ class SubagentDelegator:
                 text=True,
                 timeout=20.0,
                 errors="replace",
+                **win_no_window_kwargs(),
             )
             if proc.returncode == 0:
                 wt_path_str = str(wt_dir)
@@ -293,6 +310,9 @@ class SubagentDelegator:
             label=label or role,
             task_prompt=task,
             session_id=sid,
+            worktree=f"wt-{tid}" if wt_path_str else "",
+            team_name=clean_team,
+            fork_context=is_fork,
         )
         self._handles[tid] = handle
 
@@ -323,9 +343,12 @@ class SubagentDelegator:
                             m["active"] = False
                 if wt_path_str and getattr(self.runtime, "_workspace_root", None) is not None:
                     import subprocess
-                    st = subprocess.run(["git", "status", "--short"], cwd=wt_path_str, capture_output=True, text=True, timeout=5.0)
+                    from ..core.subproc import win_no_window_kwargs
+
+                    nw = win_no_window_kwargs()
+                    st = subprocess.run(["git", "status", "--short"], cwd=wt_path_str, capture_output=True, text=True, timeout=5.0, **nw)
                     if not st.stdout.strip():
-                        subprocess.run(["git", "worktree", "remove", wt_path_str], cwd=str(self.runtime._workspace_root), capture_output=True, timeout=10.0)
+                        subprocess.run(["git", "worktree", "remove", wt_path_str], cwd=str(self.runtime._workspace_root), capture_output=True, timeout=10.0, **nw)
                 if handle.task_id not in self._delivered_ids:
                     self._pending_completions.append(handle)
                 await self._emit(
@@ -373,6 +396,20 @@ class SubagentDelegator:
             session_id=handle.session_id,
         )
         return handle
+
+    def interrupt(self, task_id: str) -> SubagentHandle | None:
+        """Cancel a running subagent by task_id and mark it failed/interrupted."""
+        h = self._handles.get(task_id)
+        if h is None:
+            return None
+        if h.status == "running":
+            if h._task is not None and not h._task.done():
+                h._task.cancel()
+            h.status = "failed"
+            h.error = "Interrupted by user"
+            h.finished_at = time.perf_counter()
+            self.registry.terminate(h.instance_id, status="failed")
+        return h
 
     def tools(self) -> tuple[ToolSpec, ...]:
         """Return parent-facing tools for async fork/join delegation."""

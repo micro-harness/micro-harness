@@ -40,6 +40,7 @@ def get_git_status(workspace_root: pathlib.Path | str | None, *, ttl_s: float = 
     if cached is not None and (now - cached[0]) < ttl_s:
         return cached[1]
     import subprocess
+    from ..core.subproc import win_no_window_kwargs
 
     def _run_git(*args: str) -> str:
         try:
@@ -50,6 +51,7 @@ def get_git_status(workspace_root: pathlib.Path | str | None, *, ttl_s: float = 
                 text=True,
                 timeout=3.0,
                 errors="replace",
+                **win_no_window_kwargs(),
             )
             return proc.stdout.strip() if proc.returncode == 0 else ""
         except Exception:

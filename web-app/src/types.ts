@@ -32,11 +32,13 @@ export type FlowEdge = z.infer<typeof FlowEdgeSchema>;
 export type FlowGraphSpec = z.infer<typeof FlowGraphSpecSchema>;
 
 export interface WorkingStep {
-  kind: 'thinking' | 'tool' | 'injection';
+  kind: 'thinking' | 'tool' | 'injection' | 'narration' | 'steer';
   text: string;
+  stepNumber?: number;
   callId?: string;
   toolName?: string;
   status?: 'running' | 'ok' | 'err';
+  args?: Record<string, unknown>;
   argsPreview?: string;
   outputPreview?: string;
   spilled?: boolean;
@@ -47,6 +49,7 @@ export interface ChatEntry {
   id: string;
   kind: 'user' | 'assistant' | 'working' | 'flowgraph' | 'question' | 'error' | 'recap';
   text?: string;
+  images?: ImagePayload[];
   spec?: FlowGraphSpec;
   steps?: WorkingStep[];
   question?: string;
@@ -81,6 +84,24 @@ export interface SessionInfo {
 export interface TodoItem {
   content: string;
   status: string;
+}
+
+export interface SubagentInfo {
+  task_id: string;
+  agent_id: string;
+  role: string;
+  label: string;
+  status: 'running' | 'completed' | 'failed';
+  elapsed_ms: number;
+  session_id: string;
+  parent_session_id?: string;
+  worktree?: string;
+  team_name?: string;
+  fork_context?: boolean;
+  verdict?: string;
+  task_preview?: string;
+  output_preview?: string;
+  error?: string;
 }
 
 export interface AdaptationProfile {

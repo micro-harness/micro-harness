@@ -156,6 +156,8 @@ def _check_syntax(fpath: pathlib.Path, content: str) -> str:
         except json.JSONDecodeError as exc:
             return f"\n[syntax-error] {fpath.name}:{exc.lineno}:{exc.colno}: {exc.msg}"
     elif suf in (".js", ".mjs", ".cjs") and shutil.which("node"):
+        from ...core.subproc import win_no_window_kwargs
+
         try:
             proc = subprocess.run(
                 ["node", "--check", str(fpath)],
@@ -163,6 +165,7 @@ def _check_syntax(fpath: pathlib.Path, content: str) -> str:
                 text=True,
                 timeout=5.0,
                 errors="replace",
+                **win_no_window_kwargs(),
             )
             if proc.returncode != 0:
                 err = (proc.stderr or proc.stdout).strip()[:300]
@@ -181,6 +184,8 @@ def _run_verify(root: pathlib.Path, verify_cmd: str) -> str:
         if os.name == "nt"
         else ["sh", "-c", cmd]
     )
+    from ...core.subproc import win_no_window_kwargs
+
     try:
         proc = subprocess.run(
             argv,
@@ -189,6 +194,7 @@ def _run_verify(root: pathlib.Path, verify_cmd: str) -> str:
             text=True,
             timeout=30.0,
             errors="replace",
+            **win_no_window_kwargs(),
         )
         out = "\n".join(p.rstrip() for p in (proc.stdout, proc.stderr) if p and p.strip())
         lines = out.splitlines()

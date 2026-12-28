@@ -17,6 +17,7 @@ def make_monitor_tool(workspace_root: pathlib.Path) -> ToolSpec:
 
     async def monitor(command: str, timeout_seconds: float = 120.0, description: str = "") -> str:
         """Wait on a condition (e.g. an until-loop watching a file/port/URL) without blocking run_shell."""
+        from ...core.subproc import win_no_window_kwargs
         from ..BashTool import find_git_bash
 
         dur = max(1.0, min(float(timeout_seconds), 300.0))
@@ -29,6 +30,7 @@ def make_monitor_tool(workspace_root: pathlib.Path) -> ToolSpec:
                 cwd=str(root),
                 stdout=asyncio.subprocess.PIPE,
                 stderr=asyncio.subprocess.STDOUT,
+                **win_no_window_kwargs(),
             )
         else:
             proc = await asyncio.create_subprocess_shell(
@@ -36,6 +38,7 @@ def make_monitor_tool(workspace_root: pathlib.Path) -> ToolSpec:
                 cwd=str(root),
                 stdout=asyncio.subprocess.PIPE,
                 stderr=asyncio.subprocess.STDOUT,
+                **win_no_window_kwargs(),
             )
         try:
             out, _ = await asyncio.wait_for(proc.communicate(), timeout=dur)

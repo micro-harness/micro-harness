@@ -186,6 +186,8 @@ def make_shell_tools(
         return ["sh", "-c", command]
 
     def _spawn_bg(command: str, cwd: pathlib.Path) -> str:
+        from ...core.subproc import win_no_window_kwargs
+
         argv = _build_argv(command)
         proc = subprocess.Popen(
             argv,
@@ -196,6 +198,7 @@ def make_shell_tools(
             text=True,
             errors="replace",
             bufsize=1,
+            **win_no_window_kwargs(),
         )
         buf: deque[str] = deque(maxlen=400)
 
@@ -247,6 +250,8 @@ def make_shell_tools(
         argv = _build_argv(command)
 
         def _exec() -> str:
+            from ...core.subproc import win_no_window_kwargs
+
             try:
                 proc = subprocess.run(
                     argv,
@@ -255,6 +260,7 @@ def make_shell_tools(
                     text=True,
                     timeout=timeout_seconds,
                     errors="replace",
+                    **win_no_window_kwargs(),
                 )
             except subprocess.TimeoutExpired as exc:
                 parts: list[str] = [f"exit=timeout({timeout_seconds}s)"]

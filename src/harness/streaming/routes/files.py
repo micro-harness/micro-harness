@@ -147,21 +147,27 @@ async def handle_file_routes(
 
     if method == "GET" and path == "/files/read":
         root = pathlib.Path(server.runtime._workspace_root).resolve()
-        rel = query.get("path", [""])[0].replace("\\", "/").strip("/")
-        if not rel:
+        raw_req = query.get("path", [""])[0].strip()
+        if not raw_req:
             await server._send_json(writer, "400 Bad Request", {"error": "path is required"})
             return True
         try:
-            target = (root / rel).resolve()
-            if target != root and not target.is_relative_to(root):
-                await server._send_json(writer, "403 Forbidden", {"error": "Path escapes workspace root"})
-                return True
+            cand = pathlib.Path(raw_req)
+            if cand.is_absolute():
+                target = cand.resolve()
+            else:
+                rel = raw_req.replace("\\", "/").strip("/")
+                target = (root / rel).resolve()
+                if target != root and not target.is_relative_to(root):
+                    await server._send_json(writer, "403 Forbidden", {"error": "Path escapes workspace root"})
+                    return True
         except Exception as exc:
             await server._send_json(writer, "400 Bad Request", {"error": str(exc)})
             return True
         if not target.is_file():
-            await server._send_json(writer, "404 Not Found", {"error": f"File not found: {rel}"})
+            await server._send_json(writer, "404 Not Found", {"error": f"File not found: {raw_req}"})
             return True
+        display_path = target.relative_to(root).as_posix() if target.is_relative_to(root) else target.as_posix()
 
         st = target.stat()
         size = int(st.st_size)
@@ -177,7 +183,7 @@ async def handle_file_routes(
                     writer,
                     "200 OK",
                     {
-                        "path": target.relative_to(root).as_posix(),
+                        "path": display_path,
                         "abs_path": str(target),
                         "name": target.name,
                         "ext": ext,
@@ -198,7 +204,7 @@ async def handle_file_routes(
                 writer,
                 "200 OK",
                 {
-                    "path": target.relative_to(root).as_posix(),
+                    "path": display_path,
                     "abs_path": str(target),
                     "name": target.name,
                     "ext": ext,
@@ -227,7 +233,7 @@ async def handle_file_routes(
                 writer,
                 "200 OK",
                 {
-                    "path": target.relative_to(root).as_posix(),
+                    "path": display_path,
                     "abs_path": str(target),
                     "name": target.name,
                     "ext": ext,
@@ -258,7 +264,7 @@ async def handle_file_routes(
             writer,
             "200 OK",
             {
-                "path": target.relative_to(root).as_posix(),
+                "path": display_path,
                 "abs_path": str(target),
                 "name": target.name,
                 "ext": ext,

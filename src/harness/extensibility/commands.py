@@ -180,9 +180,12 @@ async def execute_slash_command(
     if cmd == "/diff":
         if ws is None:
             return {"ok": False, "error": "No workspace directory active."}
-        proc = subprocess.run(["git", "--no-optional-locks", "status", "--short"], cwd=str(ws), capture_output=True, text=True, errors="replace")
-        diff_p = subprocess.run(["git", "--no-optional-locks", "diff", "--stat"], cwd=str(ws), capture_output=True, text=True, errors="replace")
-        diff_full = subprocess.run(["git", "--no-optional-locks", "diff"], cwd=str(ws), capture_output=True, text=True, errors="replace")
+        from ..core.subproc import win_no_window_kwargs
+
+        nw = win_no_window_kwargs()
+        proc = subprocess.run(["git", "--no-optional-locks", "status", "--short"], cwd=str(ws), capture_output=True, text=True, errors="replace", **nw)
+        diff_p = subprocess.run(["git", "--no-optional-locks", "diff", "--stat"], cwd=str(ws), capture_output=True, text=True, errors="replace", **nw)
+        diff_full = subprocess.run(["git", "--no-optional-locks", "diff"], cwd=str(ws), capture_output=True, text=True, errors="replace", **nw)
         body = (
             f"### Git Status\n```\n{proc.stdout.strip() or '(clean)'}\n```\n\n"
             f"### Diff Stat\n```\n{diff_p.stdout.strip() or '(no unstaged diff)'}\n```\n"

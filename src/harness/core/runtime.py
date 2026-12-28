@@ -74,7 +74,22 @@ class Runtime:
         if enable_todo:
             from ..tools.todo import TodoStore
 
-            self._todo_store = TodoStore(allow_parallel_in_progress=True)
+            def _load_persisted_todos(sid: str) -> list[dict[str, Any]]:
+                mm = self._memory_manager
+                if mm is None or not hasattr(mm, "_conn"):
+                    return []
+                row = mm._conn.execute(
+                    "SELECT data_json FROM events WHERE session_id = ? AND type = 'todo.updated' ORDER BY id DESC LIMIT 1",
+                    (sid,),
+                ).fetchone()
+                if not row or not row[0]:
+                    return []
+                import json as _json
+                data = _json.loads(row[0])
+                raw = data.get("todos") if isinstance(data, dict) else None
+                return raw if isinstance(raw, list) else []
+
+            self._todo_store = TodoStore(allow_parallel_in_progress=True, loader=_load_persisted_todos)
         self._enable_coding_tools = enable_coding_tools
         self._enable_web_tools = enable_web_tools
         self._goal_store: Any | None = None

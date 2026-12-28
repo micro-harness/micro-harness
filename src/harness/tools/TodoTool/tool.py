@@ -30,10 +30,16 @@ class TodoItem:
 
 
 class TodoStore:
-    """Lightweight in-memory per-session task checklist."""
+    """Per-session task checklist with optional durable hydration across restarts."""
 
-    def __init__(self, *, allow_parallel_in_progress: bool = True) -> None:
+    def __init__(
+        self,
+        *,
+        allow_parallel_in_progress: bool = True,
+        loader: Any | None = None,
+    ) -> None:
         self.allow_parallel_in_progress = allow_parallel_in_progress
+        self._loader = loader
         self._items: dict[str, list[TodoItem]] = {}
 
     def set(self, session_id: str, raw_items: list[dict[str, Any]]) -> list[TodoItem]:
@@ -57,7 +63,19 @@ class TodoStore:
         self._items[session_id] = items
         return items
 
+    def clear(self, session_id: str) -> None:
+        self._items[session_id] = []
+
     def get(self, session_id: str) -> list[TodoItem]:
+        if session_id not in self._items and self._loader is not None:
+            try:
+                loaded = self._loader(session_id)
+                if isinstance(loaded, list):
+                    self.set(session_id, loaded)
+                else:
+                    self._items[session_id] = []
+            except Exception:
+                self._items[session_id] = []
         return list(self._items.get(session_id, ()))
 
     def as_dicts(self, session_id: str) -> list[dict[str, str]]:

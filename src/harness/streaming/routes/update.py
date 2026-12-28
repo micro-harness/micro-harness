@@ -181,9 +181,14 @@ async def _graceful_restart(server: Any, cmd: list[str]) -> None:
         "stderr": log_fp if log_fp is not None else subprocess.DEVNULL,
     }
     if os.name == "nt":
+        si = subprocess.STARTUPINFO()
+        si.dwFlags |= getattr(subprocess, "STARTF_USESHOWWINDOW", 0)
+        si.wShowWindow = getattr(subprocess, "SW_HIDE", 0)
+        popen_kwargs["startupinfo"] = si
+        # Note: never combine DETACHED_PROCESS with CREATE_NO_WINDOW on Windows;
+        # CREATE_NO_WINDOW | CREATE_NEW_PROCESS_GROUP runs silently without popping a terminal window.
         popen_kwargs["creationflags"] = (
             getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0)
-            | getattr(subprocess, "DETACHED_PROCESS", 0)
             | getattr(subprocess, "CREATE_NO_WINDOW", 0)
         )
     else:
@@ -261,19 +266,16 @@ async def handle_update_routes(
             install_mode = detect_install_mode()
 
             def _run_upgrade() -> subprocess.CompletedProcess[str]:
-                if install_mode == "editable":
-                    # Editable local checkout: pull latest commits if clean, otherwise upgrade pip package
-                    return subprocess.run(
-                        [sys.executable, "-m", "pip", "install", "--upgrade", PYPI_PACKAGE],
-                        capture_output=True,
-                        text=True,
-                        timeout=180,
-                    )
+                run_kwargs: dict[str, Any] = {
+                    "capture_output": True,
+                    "text": True,
+                    "timeout": 180,
+                }
+                if os.name == "nt":
+                    run_kwargs["creationflags"] = getattr(subprocess, "CREATE_NO_WINDOW", 0)
                 return subprocess.run(
                     [sys.executable, "-m", "pip", "install", "--upgrade", PYPI_PACKAGE],
-                    capture_output=True,
-                    text=True,
-                    timeout=180,
+                    **run_kwargs,
                 )
 
             proc = await asyncio.to_thread(_run_upgrade)

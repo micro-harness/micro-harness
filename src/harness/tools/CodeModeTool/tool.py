@@ -26,6 +26,8 @@ def make_code_mode_tool(workspace_root: pathlib.Path, *, default_timeout: float 
         """Execute a Python script inside workspace_root and return stdout/stderr."""
 
         def _exec() -> str:
+            from ...core.subproc import win_no_window_kwargs
+
             try:
                 proc = subprocess.run(
                     [sys.executable, "-c", script],
@@ -34,6 +36,7 @@ def make_code_mode_tool(workspace_root: pathlib.Path, *, default_timeout: float 
                     text=True,
                     timeout=timeout_seconds,
                     errors="replace",
+                    **win_no_window_kwargs(),
                 )
             except subprocess.TimeoutExpired as exc:
                 parts = [f"exit=timeout({timeout_seconds}s)"]

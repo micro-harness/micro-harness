@@ -579,7 +579,14 @@ class _BrowserSession:
             "--disable-backgrounding-occluded-windows",
             "about:blank",
         ]
-        self._proc = subprocess.Popen(args, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        from ...core.subproc import win_no_window_kwargs
+
+        self._proc = subprocess.Popen(
+            args,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            **win_no_window_kwargs(),
+        )
 
         ws_url = ""
         deadline = time.monotonic() + 12.0

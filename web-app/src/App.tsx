@@ -1,15 +1,18 @@
 // Copyright (c) 2026 TrixSec - MIT License
 // File: web-app/src/App.tsx - Root composition for ZeroHarness React Vanta Black Web UI.
 
+import { Loader2 } from 'lucide-react';
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { HarnessApi } from './api';
 import type { BrowserState } from './components/BrowserPanel';
 import { Composer } from './components/Composer';
 import { HeaderBar, type TabItem, type UpdateBannerInfo } from './components/HeaderBar';
 import { MessageItem } from './components/MessageItem';
+import { MissionDock } from './components/MissionDock';
 import { QuestionCard, type PendingQuestionState } from './components/QuestionCard';
 import { SettingsModal, type ModalView } from './components/SettingsModal';
 import { Sidebar } from './components/Sidebar';
+import { SubagentPillRow, SubagentPortalView } from './components/SubagentPortal';
 import { ToastStack, type ToastItem } from './components/Toast';
 import { particleBackground } from './utils/particleBackground';
 import type {
@@ -18,6 +21,7 @@ import type {
   ImagePayload,
   SessionInfo,
   StreamEvent,
+  SubagentInfo,
   TodoItem,
   WorkingStep,
 } from './types';
@@ -53,6 +57,7 @@ interface SessionRuntimeState {
   queuedSteers: string[];
   pendingQuestion: PendingQuestionState | null;
   runId: string;
+  currentStep: number;
   abortCtrl: AbortController | null;
 }
 
@@ -71,8 +76,75 @@ function createEmptySessionState(): SessionRuntimeState {
     queuedSteers: [],
     pendingQuestion: null,
     runId: '',
+    currentStep: 0,
     abortCtrl: null,
   };
+}
+
+/**
+ * Append a step into the active turn's unified `working` Constellation entry.
+ * If the model emitted intermediate narration (`assistant` entry) before calling
+ * another tool/step in the same turn, absorb that narration into the working block
+ * so the turn stays one cohesive Constellation instead of 15 fragmented chat bubbles.
+ */
+function appendWorkingStep(
+  prev: ChatEntry[],
+  step: WorkingStep,
+  opts?: { liveAction?: string; ttftMs?: number; mergeThinkingDelta?: boolean },
+): ChatEntry[] {
+  const copy = [...prev];
+
+  // Absorb trailing intermediate assistant narration into the turn's working block
+  const tail = copy[copy.length - 1];
+  let absorbedNarration: WorkingStep | null = null;
+  if (tail && tail.kind === 'assistant' && !tail.summary && (tail.text || '').trim()) {
+    const beforeTail = copy[copy.length - 2];
+    if (beforeTail && (beforeTail.kind === 'working' || beforeTail.kind === 'user')) {
+      absorbedNarration = {
+        kind: 'narration',
+        text: (tail.text || '').trim(),
+        stepNumber: step.stepNumber,
+      };
+      copy.pop();
+    }
+  }
+
+  const last = copy[copy.length - 1];
+  if (last && last.kind === 'working') {
+    const nextSteps = [...(last.steps || [])];
+    if (absorbedNarration) nextSteps.push(absorbedNarration);
+    if (opts?.mergeThinkingDelta && step.kind === 'thinking') {
+      const prevStep = nextSteps[nextSteps.length - 1];
+      if (
+        prevStep &&
+        prevStep.kind === 'thinking' &&
+        (prevStep.stepNumber === step.stepNumber || !step.stepNumber)
+      ) {
+        nextSteps[nextSteps.length - 1] = { ...prevStep, text: prevStep.text + step.text };
+      } else {
+        nextSteps.push(step);
+      }
+    } else {
+      nextSteps.push(step);
+    }
+    copy[copy.length - 1] = {
+      ...last,
+      steps: nextSteps,
+      ttftMs: opts?.ttftMs ?? last.ttftMs,
+      liveAction: opts?.liveAction !== undefined ? opts.liveAction : last.liveAction,
+    };
+    return copy;
+  }
+
+  const initialSteps = absorbedNarration ? [absorbedNarration, step] : [step];
+  copy.push({
+    id: nextId('w'),
+    kind: 'working',
+    steps: initialSteps,
+    ttftMs: opts?.ttftMs,
+    liveAction: opts?.liveAction,
+  });
+  return copy;
 }
 
 export function App() {
@@ -84,6 +156,10 @@ export function App() {
   const [todos, setTodos] = useState<TodoItem[]>([]);
   const [, setInjections] = useState<string[]>([]);
   const [lastFileChange, setLastFileChange] = useState<{ path: string; ts: number } | null>(null);
+  const [fileOpenReq, setFileOpenReq] = useState<{ path: string; ts: number } | null>(null);
+  const [previewImage, setPreviewImage] = useState<ImagePayload | null>(null);
+  const [sessionSubagents, setSessionSubagents] = useState<SubagentInfo[]>([]);
+  const [activePortalTaskId, setActivePortalTaskId] = useState<string | null>(null);
   const [queuedImages, setQueuedImages] = useState<ImagePayload[]>([]);
   const [filesMounted, setFilesMounted] = useState(false);
   const [modelId, setModelId] = useState('');
@@ -182,6 +258,22 @@ export function App() {
     }, 2800);
   }, []);
 
+  const handleOpenFileInViewer = useCallback(
+    (rawPath: string) => {
+      const normWs = workspaceRoot.replace(/\\/g, '/').replace(/\/+$/, '');
+      let target = (rawPath || '').trim().replace(/\\/g, '/');
+      if (!target) return;
+      if (normWs && target.toLowerCase().startsWith(`${normWs.toLowerCase()}/`)) {
+        target = target.slice(normWs.length + 1).replace(/^\/+/, '');
+      }
+      if (!target) return;
+      setFilesMounted(true);
+      setRightPanel('files');
+      setFileOpenReq({ path: target, ts: Date.now() });
+    },
+    [workspaceRoot],
+  );
+
   const refreshMeta = useCallback(async () => {
     try {
       const [h, s, sess, provs] = await Promise.all([
@@ -219,6 +311,36 @@ export function App() {
   }, [api]);
 
   useEffect(() => { void refreshMeta(); }, [refreshMeta]);
+
+  useEffect(() => {
+    if (!previewImage) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setPreviewImage(null);
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [previewImage]);
+
+  // Poll subagents scoped to the active parent session (handles simultaneous parent + subagent execution)
+  useEffect(() => {
+    setActivePortalTaskId(null);
+    let cancelled = false;
+    const poll = () => {
+      api.subagents(sessionId)
+        .then((res) => {
+          if (!cancelled) setSessionSubagents(res.subagents || []);
+        })
+        .catch(() => {
+          if (!cancelled) setSessionSubagents([]);
+        });
+    };
+    poll();
+    const timer = window.setInterval(poll, 1800);
+    return () => {
+      cancelled = true;
+      window.clearInterval(timer);
+    };
+  }, [api, sessionId]);
 
   // Silent background PyPI update check (on load + every 30 minutes)
   useEffect(() => {
@@ -474,7 +596,15 @@ export function App() {
   const applyEvent = useCallback((targetSid: string, ev: StreamEvent, startMs: number, firstRef: { v: number }) => {
     const d = ev.data || {};
     if (ev.type === 'run.start') {
-      getSessionState(targetSid).runId = ev.run_id || '';
+      const st = getSessionState(targetSid);
+      st.runId = ev.run_id || '';
+      st.currentStep = 0;
+      return;
+    }
+    if (ev.type === 'step.start') {
+      const st = getSessionState(targetSid);
+      const n = Number(d.step || 0);
+      st.currentStep = n > 0 ? n : st.currentStep + 1;
       return;
     }
     if (ev.type === 'session.title' && d.title) {
@@ -515,15 +645,15 @@ export function App() {
         .filter((s) => s.text.trim().length > 0);
       mutateSession(targetSid, (st) => {
         st.injections = [...st.injections.slice(-7), label];
-        const copy = [...st.entries];
-        const last = copy[copy.length - 1];
-        const step: WorkingStep = { kind: 'injection', text: `Context injection: ${label}`, sections };
-        if (last && last.kind === 'working') {
-          copy[copy.length - 1] = { ...last, steps: [...(last.steps || []), step], liveAction: `Injected ${String(d.source || 'context')}` };
-        } else {
-          copy.push({ id: nextId('w'), kind: 'working', steps: [step], liveAction: `Injected ${String(d.source || 'context')}` });
-        }
-        st.entries = copy;
+        const step: WorkingStep = {
+          kind: 'injection',
+          text: `Context injection: ${label}`,
+          stepNumber: st.currentStep || 1,
+          sections,
+        };
+        st.entries = appendWorkingStep(st.entries, step, {
+          liveAction: `Injected ${String(d.source || 'context')}`,
+        });
       });
       return;
     }
@@ -534,18 +664,12 @@ export function App() {
           firstRef.v = Math.round(performance.now() - startMs);
           st.ttftMs = firstRef.v;
         }
-        const copy = [...st.entries];
-        const last = copy[copy.length - 1];
-        if (last && last.kind === 'working') {
-          const steps = [...(last.steps || [])];
-          const ls = steps[steps.length - 1];
-          if (ls && ls.kind === 'thinking') steps[steps.length - 1] = { ...ls, text: ls.text + delta };
-          else steps.push({ kind: 'thinking', text: delta });
-          copy[copy.length - 1] = { ...last, steps, ttftMs: firstRef.v, liveAction: 'Thinking...' };
-        } else {
-          copy.push({ id: nextId('w'), kind: 'working', steps: [{ kind: 'thinking', text: delta }], ttftMs: firstRef.v, liveAction: 'Thinking...' });
-        }
-        st.entries = copy;
+        const stepNum = Number(d.step || 0) || st.currentStep || 1;
+        st.entries = appendWorkingStep(
+          st.entries,
+          { kind: 'thinking', text: delta, stepNumber: stepNum },
+          { ttftMs: firstRef.v, liveAction: 'Thinking...', mergeThinkingDelta: true },
+        );
       });
       return;
     }
@@ -574,26 +698,21 @@ export function App() {
     if (ev.type === 'tool.call') {
       const toolName = String(d.name || 'tool');
       const callId = String(d.call_id || nextId('tc'));
+      const rawArgs = d.args && typeof d.args === 'object' ? (d.args as Record<string, unknown>) : undefined;
       const argsPreview = formatPreview(d.args ?? {});
+      const stepNum = Number(d.step || 0) || getSessionState(targetSid).currentStep || 1;
       const step: WorkingStep = {
         kind: 'tool',
         text: toolName,
+        stepNumber: stepNum,
         callId,
         toolName,
         status: 'running',
+        args: rawArgs,
         argsPreview,
       };
       const actionLabel = `Running ${toolName.replace(/_/g, ' ')}`;
-      updateSessionEntries(targetSid, (prev) => {
-        const copy = [...prev];
-        const last = copy[copy.length - 1];
-        if (last && last.kind === 'working') {
-          copy[copy.length - 1] = { ...last, steps: [...(last.steps || []), step], liveAction: actionLabel };
-        } else {
-          copy.push({ id: nextId('w'), kind: 'working', steps: [step], liveAction: actionLabel });
-        }
-        return copy;
-      });
+      updateSessionEntries(targetSid, (prev) => appendWorkingStep(prev, step, { liveAction: actionLabel }));
       return;
     }
     if (ev.type === 'tool.result') {
@@ -724,7 +843,12 @@ export function App() {
       mutateSession(targetSid, (st) => {
         st.queuedSteers = st.queuedSteers.filter((q) => q !== msg);
         if (msg) {
-          st.entries = [...st.entries, { id: nextId('u'), kind: 'user', text: msg, timestamp: Date.now() }];
+          const stepNum = Number(d.step || 0) || st.currentStep || 1;
+          st.entries = appendWorkingStep(
+            st.entries,
+            { kind: 'steer', text: msg, stepNumber: stepNum },
+            { liveAction: 'Steered' },
+          );
         }
       });
       return;
@@ -755,17 +879,18 @@ export function App() {
       const outTok = Number(usage.output_tokens || 0);
       const tpsVal = genMs > 0 && outTok > 0 ? outTok / (genMs / 1000) : 0;
       const tpsStr = tpsVal > 0 ? tpsVal.toFixed(1) : undefined;
+      const finalOut = String(d.output || '').trim();
       mutateSession(targetSid, (st) => {
         st.pendingQuestion = null;
         if (cached > 0) st.cachedTokens = cached;
         if (tpsVal > 0) st.tokPerSec = tpsVal;
         const copy = st.entries.map((e) => (e.kind === 'working' && e.liveAction ? { ...e, liveAction: undefined } : e));
         const last = copy[copy.length - 1];
+        const summary = { model: shortModel, duration: `${(durMs / 1000).toFixed(1)}s`, tokPerSec: tpsStr };
         if (last && last.kind === 'assistant') {
-          copy[copy.length - 1] = {
-            ...last,
-            summary: { model: shortModel, duration: `${(durMs / 1000).toFixed(1)}s`, tokPerSec: tpsStr },
-          };
+          copy[copy.length - 1] = { ...last, summary };
+        } else if (finalOut) {
+          copy.push({ id: nextId('a'), kind: 'assistant', text: finalOut, timestamp: Date.now(), summary });
         }
         st.entries = copy;
       });
@@ -822,8 +947,16 @@ export function App() {
     mutateSession(targetSid, (st) => {
       st.canContinue = false;
       if (!isContinue) {
-        const badge = images.length ? ` [${images.map((i) => i.filename).join(', ')}]` : '';
-        st.entries = [...st.entries, { id: nextId('u'), kind: 'user', text: text + badge, timestamp: startedWall }];
+        st.entries = [
+          ...st.entries,
+          {
+            id: nextId('u'),
+            kind: 'user',
+            text,
+            images: images.length ? [...images] : undefined,
+            timestamp: startedWall,
+          },
+        ];
       }
       st.streaming = true;
       st.streamStartedAt = startedWall;
@@ -936,10 +1069,12 @@ export function App() {
       const events = hist.events || [];
       let ctxTok = 0;
       let cachedTok = 0;
+      let loadedTodos: TodoItem[] = [];
       let loadedEntries: ChatEntry[] = [];
       if (events.length) {
         const next: ChatEntry[] = [];
         let pendingSteps: WorkingStep[] = [];
+        let replayStep = 0;
         const flushWorking = () => {
           if (pendingSteps.length > 0) {
             next.push({ id: nextId('w'), kind: 'working', steps: pendingSteps });
@@ -950,10 +1085,22 @@ export function App() {
           const d = ev.data || {};
           if (ev.type === 'session.title' && d.title) {
             setTabs((prev) => prev.map((t) => (t.id === sid ? { ...t, title: String(d.title) } : t)));
+          } else if (ev.type === 'todo.updated' && Array.isArray(d.todos)) {
+            loadedTodos = d.todos as TodoItem[];
+          } else if (ev.type === 'step.start') {
+            const n = Number(d.step || 0);
+            replayStep = n > 0 ? n : replayStep + 1;
           } else if (ev.type === 'run.start') {
             flushWorking();
+            replayStep = 0;
             const p = String(d.prompt || '').replace(/<visual_artifact\b[^>]*>[\s\S]*?<\/visual_artifact>\s*/gi, '').trim();
             if (p) next.push({ id: nextId('u'), kind: 'user', text: p, timestamp: typeof ev.ts === 'number' ? ev.ts * 1000 : undefined });
+          } else if (ev.type === 'run.steered') {
+            const msg = String(d.message || '').trim();
+            if (msg) {
+              const sNum = Number(d.step || 0) || replayStep || 1;
+              pendingSteps.push({ kind: 'steer', text: msg, stepNumber: sNum });
+            }
           } else if (ev.type === 'context.injection') {
             const label = `${String(d.source || 'context')}${d.time_zone ? ` (${String(d.time_zone)})` : ''}`;
             const rawSections = Array.isArray(d.sections) ? d.sections : [];
@@ -961,15 +1108,19 @@ export function App() {
               .filter((s): s is Record<string, unknown> => Boolean(s && typeof s === 'object'))
               .map((s) => ({ name: String(s.name || 'section'), text: String(s.text || '') }))
               .filter((s) => s.text.trim().length > 0);
-            pendingSteps.push({ kind: 'injection', text: `Context injection: ${label}`, sections });
+            pendingSteps.push({ kind: 'injection', text: `Context injection: ${label}`, stepNumber: replayStep || 1, sections });
           } else if (ev.type === 'tool.call') {
             const toolName = String(d.name || 'tool');
+            const sNum = Number(d.step || 0) || replayStep || 1;
+            const rawArgs = d.args && typeof d.args === 'object' ? (d.args as Record<string, unknown>) : undefined;
             pendingSteps.push({
               kind: 'tool',
               text: toolName,
+              stepNumber: sNum,
               callId: String(d.call_id || nextId('tc')),
               toolName,
               status: 'ok',
+              args: rawArgs,
               argsPreview: formatPreview(d.args ?? {}),
             });
           } else if (ev.type === 'tool.result') {
@@ -989,6 +1140,7 @@ export function App() {
               pendingSteps.push({
                 kind: 'tool',
                 text: toolName,
+                stepNumber: Number(d.step || 0) || replayStep || 1,
                 callId: callId || undefined,
                 toolName,
                 status: d.ok ? 'ok' : 'err',
@@ -1006,7 +1158,8 @@ export function App() {
             if (q) next.push({ id: nextId('q'), kind: 'question', question: q, options: opts });
           } else if (ev.type === 'thinking.complete') {
             const txt = String(d.text || '').trim();
-            if (txt) pendingSteps.push({ kind: 'thinking', text: txt });
+            const sNum = Number(d.step || 0) || replayStep || 1;
+            if (txt) pendingSteps.push({ kind: 'thinking', text: txt, stepNumber: sNum });
           } else if (ev.type === 'step.end') {
             const usage = (d.usage || {}) as Record<string, number>;
             if (usage.input_tokens) ctxTok = Number(usage.input_tokens);
@@ -1033,6 +1186,7 @@ export function App() {
       mutateSession(sid, (cur) => {
         if (!cur.streaming) {
           cur.entries = loadedEntries;
+          cur.todos = loadedTodos;
           cur.contextTokens = ctxTok;
           cur.cachedTokens = cachedTok;
         }
@@ -1128,54 +1282,105 @@ export function App() {
           onToast={pushToast}
         />
         <div className={`chat-col${isEmptySession ? ' has-particles' : ''}`}>
-          <div className="transcript-wrap">
-            <main ref={transcriptRef} className="transcript" onScroll={handleTranscriptScroll}>
-              {entries.length === 0 ? (
-                <div className="welcome-hero">
-                  <h1>zero<span>harness</span></h1>
-                  <p>Type <code>/</code> for commands</p>
-                  {!hasConfiguredProvider && (
-                    <button
-                      type="button"
-                      className="welcome-connect-btn"
-                      onClick={() => setShowProvidersPage(true)}
-                    >
-                      Connect a provider to start →
-                    </button>
-                  )}
+          {(() => {
+            const activePortalSub = activePortalTaskId
+              ? sessionSubagents.find((s) => s.task_id === activePortalTaskId) || null
+              : null;
+            if (activePortalSub) {
+              return (
+                <div className="transcript-wrap">
+                  <main className="transcript">
+                    <SubagentPortalView
+                      api={api}
+                      subagent={activePortalSub}
+                      siblings={sessionSubagents}
+                      parentStreaming={streaming}
+                      onBack={() => setActivePortalTaskId(null)}
+                      onSelectSibling={(sub) => setActivePortalTaskId(sub.task_id)}
+                      onInterrupt={async (tid) => {
+                        try {
+                          await api.interruptSubagent(tid);
+                          pushToast(`Stopped subagent ${activePortalSub.label || tid}`, 'info');
+                          const res = await api.subagents(sessionId);
+                          setSessionSubagents(res.subagents || []);
+                        } catch (err) {
+                          pushToast(String(err), 'err');
+                        }
+                      }}
+                      onOpenFile={handleOpenFileInViewer}
+                      onToast={(m) => pushToast(m, 'ok')}
+                    />
+                  </main>
                 </div>
-              ) : (
-                (() => {
-                  let uIdx = 0;
-                  return entries.map((e, entryIdx) => {
-                    const idx = e.kind === 'user' ? uIdx++ : undefined;
-                    return (
-                      <MessageItem
-                        key={e.id}
-                        entry={e}
-                        userTurnIndex={idx}
-                        isStreaming={streaming && entryIdx === entries.length - 1}
-                        onToast={(m) => pushToast(m, 'ok')}
-                        onRevert={(i) => void revertMessage(i)}
-                        onRetry={(i) => void retryMessage(i)}
-                        onAnswerQuestion={(id, ans) => {
-                          updateSessionEntries(sessionIdRef.current, (prev) => prev.map((it) => (it.id === id ? { ...it, answered: ans } : it)));
-                          void sendPrompt(ans, []);
-                        }}
-                        onSendFollowup={(msg) => void sendPrompt(msg, [])}
-                        onOpenSettings={() => setModal('settings')}
+              );
+            }
+            return (
+              <div className="transcript-wrap">
+                <main ref={transcriptRef} className="transcript" onScroll={handleTranscriptScroll}>
+                  {entries.length === 0 ? (
+                    <div className="welcome-hero">
+                      <h1>zero<span>harness</span></h1>
+                      <p>Type <code>/</code> for commands</p>
+                      {!hasConfiguredProvider && (
+                        <button
+                          type="button"
+                          className="welcome-connect-btn"
+                          onClick={() => setShowProvidersPage(true)}
+                        >
+                          Connect a provider to start →
+                        </button>
+                      )}
+                    </div>
+                  ) : (
+                    <>
+                      {(() => {
+                        let uIdx = 0;
+                        return entries.map((e, entryIdx) => {
+                          const idx = e.kind === 'user' ? uIdx++ : undefined;
+                          return (
+                            <MessageItem
+                              key={e.id}
+                              entry={e}
+                              userTurnIndex={idx}
+                              isStreaming={streaming && entryIdx === entries.length - 1}
+                              onToast={(m) => pushToast(m, 'ok')}
+                              onRevert={(i) => void revertMessage(i)}
+                              onRetry={(i) => void retryMessage(i)}
+                              onAnswerQuestion={(id, ans) => {
+                                updateSessionEntries(sessionIdRef.current, (prev) => prev.map((it) => (it.id === id ? { ...it, answered: ans } : it)));
+                                void sendPrompt(ans, []);
+                              }}
+                              onSendFollowup={(msg) => void sendPrompt(msg, [])}
+                              onOpenSettings={() => setModal('settings')}
+                              onOpenFile={handleOpenFileInViewer}
+                              onPreviewImage={setPreviewImage}
+                            />
+                          );
+                        });
+                      })()}
+                      {streaming && entries[entries.length - 1]?.kind === 'user' && (
+                        <div className="feed-whisper">
+                          <span className="feed-whisper-btn">
+                            <Loader2 size={12} className="feed-ico spin" />
+                            <span className="working-shimmer">Thinking…</span>
+                          </span>
+                        </div>
+                      )}
+                      <SubagentPillRow
+                        subagents={sessionSubagents}
+                        onDive={(sub) => setActivePortalTaskId(sub.task_id)}
                       />
-                    );
-                  });
-                })()
-              )}
-            </main>
-            {showJumpBottom && (
-              <button className="jump-bottom-btn" onClick={jumpToBottom} aria-label="Jump to bottom">
-                ↓ Jump to bottom
-              </button>
-            )}
-          </div>
+                    </>
+                  )}
+                </main>
+                {showJumpBottom && (
+                  <button className="jump-bottom-btn" onClick={jumpToBottom} aria-label="Jump to bottom">
+                    ↓ Jump to bottom
+                  </button>
+                )}
+              </div>
+            );
+          })()}
           {pendingQuestion && (
             <QuestionCard
               pending={pendingQuestion}
@@ -1203,7 +1408,17 @@ export function App() {
               }}
             />
           )}
+          <MissionDock
+            todos={todos}
+            streaming={streaming}
+            onDismiss={() => {
+              const sid = sessionIdRef.current;
+              mutateSession(sid, (st) => { st.todos = []; });
+              void api.clearTodos(sid).catch(() => {});
+            }}
+          />
           <Composer
+            onPreviewImage={setPreviewImage}
             mode={permissionMode}
             modelLabel={`${shortModel}${provider ? ` ${provider}` : ''}`}
             thinkingDepth={thinkingDepth}
@@ -1426,6 +1641,7 @@ export function App() {
               api={api}
               workspaceRoot={workspaceRoot}
               lastFileChange={lastFileChange}
+              fileToOpen={fileOpenReq}
               onSwitchToBrowser={() => setRightPanel('browser')}
               onClose={() => setRightPanel(null)}
               onToast={pushToast}
@@ -1460,6 +1676,34 @@ export function App() {
             onToast={pushToast}
           />
         </Suspense>
+      )}
+      {previewImage && (
+        <div
+          className="img-lightbox-backdrop"
+          role="dialog"
+          aria-modal="true"
+          aria-label={`Image preview: ${previewImage.filename}`}
+          onClick={() => setPreviewImage(null)}
+        >
+          <div className="img-lightbox-card" onClick={(e) => e.stopPropagation()}>
+            <div className="img-lightbox-head">
+              <span className="img-lightbox-name">{previewImage.filename}</span>
+              <button
+                type="button"
+                className="img-lightbox-close"
+                aria-label="Close image preview"
+                onClick={() => setPreviewImage(null)}
+              >
+                ×
+              </button>
+            </div>
+            <img
+              className="img-lightbox-img"
+              src={`data:${previewImage.mime_type};base64,${previewImage.data_base64}`}
+              alt={previewImage.filename}
+            />
+          </div>
+        </div>
       )}
       <ToastStack items={toasts} onDismiss={(id) => setToasts((prev) => prev.filter((t) => t.id !== id))} />
     </div>

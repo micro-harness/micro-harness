@@ -34,6 +34,8 @@ def make_verify_plan_tool(workspace_root: pathlib.Path) -> ToolSpec:
             if not exists:
                 missing.append(raw)
 
+        from ...core.subproc import win_no_window_kwargs
+
         git_status = ""
         try:
             gp = subprocess.run(
@@ -43,6 +45,7 @@ def make_verify_plan_tool(workspace_root: pathlib.Path) -> ToolSpec:
                 text=True,
                 timeout=10.0,
                 errors="replace",
+                **win_no_window_kwargs(),
             )
             if gp.returncode == 0:
                 git_status = gp.stdout.strip()[:3000]
@@ -66,6 +69,7 @@ def make_verify_plan_tool(workspace_root: pathlib.Path) -> ToolSpec:
                     text=True,
                     timeout=60.0,
                     errors="replace",
+                    **win_no_window_kwargs(),
                 )
                 cmd_exit = proc.returncode
                 cmd_ok = proc.returncode == 0

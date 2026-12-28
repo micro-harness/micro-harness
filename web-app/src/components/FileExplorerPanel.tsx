@@ -576,6 +576,7 @@ export function FileExplorerPanel({
   api,
   workspaceRoot,
   lastFileChange,
+  fileToOpen,
   onClose,
   onSwitchToBrowser,
   onToast,
@@ -584,6 +585,7 @@ export function FileExplorerPanel({
   api: HarnessApi;
   workspaceRoot: string;
   lastFileChange?: { path: string; ts: number } | null;
+  fileToOpen?: { path: string; ts: number } | null;
   onClose: () => void;
   onSwitchToBrowser: () => void;
   onToast: (text: string, kind?: 'ok' | 'err' | 'info') => void;
@@ -684,7 +686,9 @@ export function FileExplorerPanel({
   }, [dirMap, loadDirectory]);
 
   const openFile = useCallback(async (relPath: string, opts?: { initialMode?: ViewMode; forceReload?: boolean }) => {
-    const clean = relPath.replace(/\\/g, '/').replace(/^\/+/, '');
+    const raw = (relPath || '').trim().replace(/\\/g, '/');
+    const isAbs = /^[a-zA-Z]:\//.test(raw) || raw.startsWith('/');
+    const clean = isAbs ? raw : raw.replace(/^\/+/, '');
     if (!clean) return;
     const existing = openTabs.find((t) => t.path === clean);
     if (existing && !opts?.forceReload) {
@@ -840,6 +844,14 @@ export function FileExplorerPanel({
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
   }, [visible, currentTab]);
+
+  // Open a specific file when requested from the Constellation / chat links
+  const lastOpenReqTsRef = useRef<number>(0);
+  useEffect(() => {
+    if (!fileToOpen?.path || fileToOpen.ts === lastOpenReqTsRef.current) return;
+    lastOpenReqTsRef.current = fileToOpen.ts;
+    void openFile(fileToOpen.path);
+  }, [fileToOpen, openFile]);
 
   // Sync open tabs and tree when the agent writes/edits a workspace file
   useEffect(() => {

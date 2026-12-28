@@ -204,6 +204,14 @@ export class HarnessApi {
       {},
     );
   }
+  async clearTodos(sid: string) {
+    const res = await fetch(`${this.baseUrl}/sessions/${encodeURIComponent(sid)}/todos`, {
+      method: 'DELETE',
+      headers: this.headers(),
+    });
+    if (!res.ok) throw new Error(`DELETE /todos failed (${res.status})`);
+    return res.json() as Promise<{ ok: boolean; session_id: string; todos: unknown[] }>;
+  }
   subagents(sessionId = '') {
     const qs = sessionId ? `?session_id=${encodeURIComponent(sessionId)}` : '';
     return this.get<{
@@ -216,11 +224,22 @@ export class HarnessApi {
         elapsed_ms: number;
         session_id: string;
         parent_session_id?: string;
+        worktree?: string;
+        team_name?: string;
+        fork_context?: boolean;
+        verdict?: string;
+        task_preview?: string;
         output_preview?: string;
         error?: string;
       }>;
       running: number;
     }>(`/subagents${qs}`);
+  }
+  interruptSubagent(taskId: string) {
+    return this.post<{ ok: boolean; subagent?: Record<string, unknown> }>(
+      `/subagents/${encodeURIComponent(taskId)}/interrupt`,
+      {},
+    );
   }
   browserState(refresh = false, metaOnly = false) {
     const params = new URLSearchParams();

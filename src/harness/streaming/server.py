@@ -535,12 +535,15 @@ class SSEServer:
                         "title='Select Workspace Folder — Micro Harness', mustexist=True); "
                         "r.destroy(); print(p or '')"
                     )
+                    from ..core.subproc import win_no_window_kwargs
+
                     try:
                         res = subprocess.run(
                             [sys.executable, "-c", tk_script, init_dir],
                             capture_output=True,
                             text=True,
                             timeout=300,
+                            **win_no_window_kwargs(),
                         )
                         if res.returncode == 0:
                             return (res.stdout or "").strip()
@@ -728,6 +731,22 @@ class SSEServer:
                 items.sort(key=lambda r: (0 if r.get("status") == "running" else 1, -float(r.get("elapsed_ms") or 0.0)))
                 running_cnt = sum(1 for r in items if r.get("status") == "running")
                 await self._send_json(writer, "200 OK", {"subagents": items, "running": running_cnt})
+                return
+
+            if method == "POST" and path.startswith("/subagents/") and path.endswith("/interrupt"):
+                tid = path[len("/subagents/") : -len("/interrupt")].strip("/")
+                delegators = getattr(self.runtime, "_delegators", {}) or {}
+                interrupted = None
+                for dlg in delegators.values():
+                    if hasattr(dlg, "interrupt"):
+                        res_h = dlg.interrupt(tid)
+                        if res_h is not None:
+                            interrupted = res_h.to_dict()
+                            break
+                if interrupted is None:
+                    await self._send_json(writer, "404 Not Found", {"error": f"Unknown subagent: {tid}"})
+                    return
+                await self._send_json(writer, "200 OK", {"ok": True, "subagent": interrupted})
                 return
 
             if method == "GET" and path == "/reload/status":

@@ -88,12 +88,15 @@ def make_lsp_tools(workspace_root: pathlib.Path) -> tuple[ToolSpec, ...]:
         text = fpath.read_text(encoding="utf-8", errors="replace")
         lang_id = "python" if fpath.suffix in (".py", ".pyi") else "typescript"
 
+        from ...core.subproc import win_no_window_kwargs
+
         proc = subprocess.Popen(
             cmd,
             cwd=str(root),
             stdin=subprocess.PIPE,
             stdout=subprocess.PIPE,
             stderr=subprocess.DEVNULL,
+            **win_no_window_kwargs(),
         )
         try:
             assert proc.stdin is not None and proc.stdout is not None

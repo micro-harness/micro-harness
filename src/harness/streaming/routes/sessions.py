@@ -238,17 +238,50 @@ async def handle_session_routes(
             if server.runtime.memory is not None
             else []
         )
-        events = (
-            server.runtime.memory.session_events(session_id=sid, limit=500)
+        raw_events = (
+            server.runtime.memory.session_events(session_id=sid, limit=10000)
             if server.runtime.memory is not None
             else []
         )
+        # Keep full long-horizon history fast by trimming oversized file-content blobs in tool.call args
+        # while preserving paths, commands, patterns, and other structured metadata intact.
+        events = []
+        for ev in raw_events:
+            if ev.get("type") == "tool.call" and isinstance(ev.get("data"), dict):
+                d = ev["data"]
+                raw_args = d.get("args")
+                if isinstance(raw_args, dict):
+                    slim_args = {
+                        k: (v[:400] + "…" if isinstance(v, str) and len(v) > 400 and k in ("content", "script", "patch", "replacement", "target") else v)
+                        for k, v in raw_args.items()
+                    }
+                    ev = {**ev, "data": {**d, "args": slim_args}}
+            events.append(ev)
         pol = server.runtime.get_permission_policy(sid).to_dict()
         await server._send_json(
             writer,
             "200 OK",
             {"session_id": sid, "permission": pol, "messages": msgs, "events": events},
         )
+        return True
+
+    if method == "DELETE" and path.endswith("/todos"):
+        sid = unquote(path[len("/sessions/") : -len("/todos")]).strip("/")
+        if server.runtime.todos is not None:
+            server.runtime.todos.clear(sid)
+        from ...core.types import StreamEvent
+
+        await server.runtime.event_bus.emit(
+            StreamEvent(
+                type="todo.updated",
+                run_id="ui-dismiss",
+                agent_id="ui",
+                session_id=sid,
+                data={"todos": []},
+                durable=True,
+            )
+        )
+        await server._send_json(writer, "200 OK", {"ok": True, "session_id": sid, "todos": []})
         return True
 
     if method == "POST" and path.endswith("/revert"):

@@ -2,7 +2,7 @@
 // File: web-app/src/components/MessageItem.tsx - Full Markdown (tables, lists, links, blockquotes, italic), code copy, FlowGraph fences, and message copy.
 
 import { lazy, Suspense, useState, type ReactNode } from 'react';
-import type { ChatEntry } from '../types';
+import type { ChatEntry, ImagePayload } from '../types';
 import { GenerativeUiRenderer } from './GenerativeUiRenderer';
 import { RichReportView } from './RichReportView';
 import { WorkingBlock } from './WorkingBlock';
@@ -265,6 +265,8 @@ export function MessageItem({
   onAnswerQuestion,
   onSendFollowup,
   onOpenSettings,
+  onOpenFile,
+  onPreviewImage,
 }: {
   entry: ChatEntry;
   userTurnIndex?: number;
@@ -275,12 +277,30 @@ export function MessageItem({
   onAnswerQuestion?: (entryId: string, answer: string) => void;
   onSendFollowup?: (msg: string) => void;
   onOpenSettings?: () => void;
+  onOpenFile?: (filePath: string) => void;
+  onPreviewImage?: (img: ImagePayload) => void;
 }) {
   if (entry.kind === 'user') {
     const timeLabel = formatMsgTime(entry.timestamp);
+    const imgs = entry.images || [];
     return (
       <div className="msg-user-wrap">
-        <div className="msg-user">{entry.text}</div>
+        {imgs.length > 0 && (
+          <div className="msg-user-images">
+            {imgs.map((img, idx) => (
+              <button
+                key={`${img.filename}-${idx}`}
+                type="button"
+                className="msg-user-img-btn"
+                title={`Preview ${img.filename}`}
+                onClick={() => onPreviewImage?.(img)}
+              >
+                <img src={`data:${img.mime_type};base64,${img.data_base64}`} alt={img.filename} />
+              </button>
+            ))}
+          </div>
+        )}
+        {entry.text && <div className="msg-user">{entry.text}</div>}
         <div className="msg-user-meta-row">
           {timeLabel && <span className="msg-timestamp">{timeLabel}</span>}
           <div className="msg-user-actions">
@@ -336,7 +356,15 @@ export function MessageItem({
     );
   }
   if (entry.kind === 'working') {
-    return <WorkingBlock steps={entry.steps ?? []} ttftMs={entry.ttftMs} liveAction={entry.liveAction} />;
+    return (
+      <WorkingBlock
+        steps={entry.steps ?? []}
+        ttftMs={entry.ttftMs}
+        liveAction={entry.liveAction}
+        isStreaming={isStreaming}
+        onOpenFile={onOpenFile}
+      />
+    );
   }
   if (entry.kind === 'flowgraph' && entry.spec) return <GenerativeUiRenderer raw={entry.spec} />;
   if (entry.kind === 'question') {

@@ -21,7 +21,6 @@ export function Sidebar({
   api,
   sessions,
   activeId,
-  todos,
   onSelectSession,
   onNewSession,
   onOpenProviders,
@@ -37,7 +36,7 @@ export function Sidebar({
   api: HarnessApi;
   sessions: SessionInfo[];
   activeId: string;
-  todos: TodoItem[];
+  todos?: TodoItem[];
   injections?: string[];
   contextTokens?: number;
   contextWindow?: number;
@@ -60,40 +59,15 @@ export function Sidebar({
   const [openPinned, setOpenPinned] = useState(true);
   const [openRecents, setOpenRecents] = useState(true);
   const [openArchived, setOpenArchived] = useState(false);
-  const [openSubagents, setOpenSubagents] = useState(true);
 
   const [menu, setMenu] = useState<MenuState | null>(null);
   const [renamingId, setRenamingId] = useState<string | null>(null);
   const [renameDraft, setRenameDraft] = useState('');
 
   const [hits, setHits] = useState<Array<{ session_id: string; role: string; snippet: string }>>([]);
-  const [subagents, setSubagents] = useState<Array<{
-    task_id: string;
-    role: string;
-    label: string;
-    status: string;
-    elapsed_ms: number;
-    session_id: string;
-    output_preview?: string;
-    error?: string;
-  }>>([]);
-  const [expandedSub, setExpandedSub] = useState<string | null>(null);
   const menuRef = useRef<HTMLDivElement | null>(null);
   const sidebarRef = useRef<HTMLElement | null>(null);
   const scrollRef = useRef<HTMLDivElement | null>(null);
-
-  useEffect(() => {
-    if (!visible) return;
-    let cancelled = false;
-    const poll = () => {
-      api.subagents().then((r) => {
-        if (!cancelled) setSubagents(r.subagents || []);
-      }).catch(() => {});
-    };
-    poll();
-    const id = setInterval(poll, 2000);
-    return () => { cancelled = true; clearInterval(id); };
-  }, [visible, api, activeId]);
 
   useEffect(() => {
     const q = query.trim();
@@ -266,7 +240,6 @@ export function Sidebar({
 
   const visibleRecents = showAllSessions ? recentSessions : recentSessions.slice(0, INITIAL_SESSIONS_VISIBLE);
   const hiddenSessionCount = Math.max(0, recentSessions.length - INITIAL_SESSIONS_VISIBLE);
-  const activeSubCount = subagents.filter((s) => s.status === 'running').length;
 
   const renderSessionRow = (s: SessionInfo) => {
     const label = s.summary || s.title || s.session_id;
@@ -442,73 +415,6 @@ export function Sidebar({
         </>
       )}
 
-      <div className="side-section">
-        <button className="side-collapse-btn" onClick={() => setOpenSubagents((v) => !v)}>
-          <span>
-            Subagents{subagents.length > 0 ? ` (${activeSubCount > 0 ? `${activeSubCount} active` : subagents.length})` : ''}
-          </span>
-          <span className={`side-chev${openSubagents ? ' open' : ''}`}>›</span>
-        </button>
-        {openSubagents && (
-          subagents.length === 0 ? (
-            <div className="side-empty">No subagents running</div>
-          ) : (
-            subagents.slice(0, 12).map((sub) => {
-              const isOpen = expandedSub === sub.task_id;
-              const dotCls = sub.status === 'running' ? 'running' : sub.status === 'failed' ? 'err' : 'ok';
-              const sec = (sub.elapsed_ms / 1000).toFixed(1);
-              return (
-                <div key={sub.task_id} style={{ marginBottom: 4 }}>
-                  <button
-                    className="session-item"
-                    style={{ display: 'flex', alignItems: 'center', gap: 6, justifyContent: 'space-between' }}
-                    onClick={() => setExpandedSub(isOpen ? null : sub.task_id)}
-                    title={`${sub.role} · ${sub.task_id}`}
-                  >
-                    <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6, minWidth: 0, overflow: 'hidden' }}>
-                      <span className={`tool-dot ${dotCls}`} />
-                      <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-                        {sub.label || sub.role}
-                      </span>
-                    </span>
-                    <span style={{ fontSize: 10.5, color: 'var(--text-dim)', flexShrink: 0 }}>{sec}s</span>
-                  </button>
-                  {isOpen && (
-                    <div style={{ padding: '4px 8px 6px', fontSize: 11, color: 'var(--text-muted)' }}>
-                      <div style={{ color: 'var(--text-dim)', marginBottom: 3 }}>
-                        {sub.role} · {sub.status}
-                      </div>
-                      {(sub.error || sub.output_preview) && (
-                        <div style={{ whiteSpace: 'pre-wrap', wordBreak: 'break-word', maxHeight: 90, overflowY: 'auto', marginBottom: 4 }}>
-                          {sub.error || sub.output_preview}
-                        </div>
-                      )}
-                      <button
-                        className="pill-btn"
-                        style={{ fontSize: 10.5, padding: '2px 8px' }}
-                        onClick={() => onSelectSession(sub.session_id)}
-                      >
-                        Inspect transcript
-                      </button>
-                    </div>
-                  )}
-                </div>
-              );
-            })
-          )
-        )}
-      </div>
-
-      {todos.length > 0 && (
-        <div className="side-section">
-          <h3>Todo</h3>
-          {todos.map((t, i) => (
-            <div key={i} className="side-row-text">
-              {t.status === 'completed' ? '[x]' : t.status === 'in_progress' ? '[~]' : '[ ]'} {t.content}
-            </div>
-          ))}
-        </div>
-      )}
       </div>
 
       {menu && (

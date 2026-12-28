@@ -1,6 +1,7 @@
 // Copyright (c) 2026 TrixSec - MIT License
 // File: web-app/src/components/Composer.tsx - Auto-resizing composer with thumbnails, paste/drag-drop, `/` menu, and option popovers.
 
+import { Zap } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import type { ImagePayload } from '../types';
 
@@ -97,6 +98,7 @@ export function Composer({
   onSelectThinking,
   onToggleGenui,
   onSlash,
+  onPreviewImage,
 }: {
   mode: string;
   modelLabel: string;
@@ -122,6 +124,7 @@ export function Composer({
   onSelectThinking: (depth: string) => void;
   onToggleGenui: () => void;
   onSlash: (cmd: string) => void;
+  onPreviewImage?: (img: ImagePayload) => void;
 }) {
   const [text, setText] = useState('');
   const [images, setImages] = useState<ImagePayload[]>([]);
@@ -270,7 +273,8 @@ export function Composer({
                   title="Interrupt current thinking or tool call and apply steer immediately"
                   onClick={onForceSteer}
                 >
-                  ⚡ Force steer
+                  <Zap size={11} aria-hidden="true" />
+                  <span>Force steer</span>
                 </button>
               )}
               {onCancelSteer && (
@@ -290,9 +294,16 @@ export function Composer({
           <div className="attach-strip">
             {images.map((img, i) => (
               <div key={i} className="attach-chip">
-                <img src={`data:${img.mime_type};base64,${img.data_base64}`} alt={img.filename} />
-                <span>{img.filename}</span>
-                <button aria-label="Remove image" onClick={() => setImages((prev) => prev.filter((_, idx) => idx !== i))}>×</button>
+                <button
+                  type="button"
+                  className="attach-chip-preview"
+                  title={`Preview ${img.filename}`}
+                  onClick={() => onPreviewImage?.(img)}
+                >
+                  <img src={`data:${img.mime_type};base64,${img.data_base64}`} alt={img.filename} />
+                  <span>{img.filename}</span>
+                </button>
+                <button type="button" aria-label="Remove image" onClick={() => setImages((prev) => prev.filter((_, idx) => idx !== i))}>×</button>
               </div>
             ))}
           </div>

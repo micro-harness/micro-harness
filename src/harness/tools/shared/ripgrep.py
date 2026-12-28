@@ -110,13 +110,14 @@ def run_ripgrep(
 
     timeout = get_search_timeout_seconds(timeout_seconds)
     cmd = [rg, "--no-config", *args, target]
+    from ...core.subproc import win_no_window_kwargs
+
     kwargs: dict[str, object] = {
         "stdout": subprocess.PIPE,
         "stderr": subprocess.PIPE,
         "cwd": cwd,
+        **win_no_window_kwargs(),
     }
-    if os.name == "nt":
-        kwargs["creationflags"] = getattr(subprocess, "CREATE_NO_WINDOW", 0)
 
     try:
         proc = subprocess.Popen(cmd, **kwargs)  # type: ignore[arg-type]

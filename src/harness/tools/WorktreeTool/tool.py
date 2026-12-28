@@ -24,6 +24,8 @@ def make_create_worktree_tool(workspace_root: pathlib.Path) -> ToolSpec:
             return "ERROR: branch_name is required."
         wt_dir = root / ".micro_harness_data" / "worktrees" / clean
         wt_dir.parent.mkdir(parents=True, exist_ok=True)
+        from ...core.subproc import win_no_window_kwargs
+
         proc = subprocess.run(
             ["git", "worktree", "add", "-b", clean, str(wt_dir), base_ref or "HEAD"],
             cwd=str(root),
@@ -31,6 +33,7 @@ def make_create_worktree_tool(workspace_root: pathlib.Path) -> ToolSpec:
             text=True,
             timeout=20.0,
             errors="replace",
+            **win_no_window_kwargs(),
         )
         if proc.returncode != 0:
             return f"ERROR: git worktree add failed: {(proc.stderr or proc.stdout).strip()}"
@@ -66,12 +69,15 @@ def make_exit_worktree_tool(workspace_root: pathlib.Path) -> ToolSpec:
         if act != "remove":
             return json.dumps({"success": False, "error": f"Invalid action: {action!r}"})
 
+        from ...core.subproc import win_no_window_kwargs
+
         status_proc = subprocess.run(
             ["git", "status", "--short"],
             cwd=str(wt),
             capture_output=True,
             text=True,
             timeout=10.0,
+            **win_no_window_kwargs(),
         )
         dirty = [ln for ln in status_proc.stdout.splitlines() if ln.strip()]
         if dirty and not discard_changes:
@@ -86,7 +92,7 @@ def make_exit_worktree_tool(workspace_root: pathlib.Path) -> ToolSpec:
         if discard_changes:
             cmd.append("--force")
         cmd.append(str(wt))
-        rm_proc = subprocess.run(cmd, cwd=str(root), capture_output=True, text=True, timeout=15.0)
+        rm_proc = subprocess.run(cmd, cwd=str(root), capture_output=True, text=True, timeout=15.0, **win_no_window_kwargs())
         if rm_proc.returncode != 0:
             return json.dumps({"success": False, "error": rm_proc.stderr.strip() or rm_proc.stdout.strip()})
         return json.dumps({"success": True, "action": "remove", "worktreePath": str(wt), "discardedFiles": len(dirty)})

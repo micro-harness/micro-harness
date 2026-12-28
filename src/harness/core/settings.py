@@ -223,8 +223,10 @@ class SettingsManager:
                         continue
                     if matcher != "*" and not fnmatch.fnmatch(call.name, matcher):
                         continue
+                    from .subproc import win_no_window_kwargs
+
                     env = {**os.environ, "MH_TOOL_NAME": call.name, "MH_TOOL_ARGS": json.dumps(call.arguments)}
-                    proc = subprocess.run(cmd, shell=True, capture_output=True, text=True, timeout=10, env=env)
+                    proc = subprocess.run(cmd, shell=True, capture_output=True, text=True, timeout=10, env=env, **win_no_window_kwargs())
                     if proc.returncode != 0:
                         msg = (proc.stderr or proc.stdout or "").strip() or f"PreToolUse hook exited {proc.returncode}"
                         return HookDecision(allow=False, reason=msg)
@@ -246,7 +248,9 @@ class SettingsManager:
                         "MH_TOOL_NAME": call.name,
                         "MH_TOOL_OK": "1" if res.ok else "0",
                     }
-                    proc = subprocess.run(cmd, shell=True, capture_output=True, text=True, timeout=10, env=env)
+                    from .subproc import win_no_window_kwargs
+
+                    proc = subprocess.run(cmd, shell=True, capture_output=True, text=True, timeout=10, env=env, **win_no_window_kwargs())
                     out = (proc.stdout or "").strip()
                     if out:
                         notes.append(out[:500])
