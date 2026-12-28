@@ -584,6 +584,16 @@ class Runtime:
         ev.set()
         return True
 
+    def cancel_session(self, session_id: str) -> bool:
+        """Cancel the active run (if any) for `session_id`."""
+        rid = self._active_session_runs.get(session_id)
+        if not rid:
+            return False
+        from ..tools.interaction import cancel_pending_questions_for_run
+
+        cancel_pending_questions_for_run(rid)
+        return self.cancel(rid)
+
     def _resolve_architecture(self, spec: Any) -> Any:
         if not isinstance(spec, str):
             return spec
@@ -612,6 +622,43 @@ class Runtime:
         for t in agent.tools:
             reg.register(t)
         return reg
+
+    def get_skill_registry(self) -> Any:
+        """Build or return the mtime-cached SkillRegistry across workspace, storage, and enabled plugins."""
+        from .skills import SkillRegistry
+
+        skill_entries: list[tuple[pathlib.Path, str]] = []
+        if self._workspace_root is not None:
+            for rel in (".mh/skills", ".claude/skills", ".agents/skills", "skills"):
+                cand = self._workspace_root / rel
+                if cand.is_dir():
+                    skill_entries.append((cand, ""))
+        if self._storage_path is not None:
+            ext_dir = self._storage_path / "extensions"
+            if ext_dir.is_dir():
+                skill_entries.append((ext_dir, ""))
+        for plug in self.extensions.plugins.values():
+            if plug.enabled and plug.path:
+                pp = pathlib.Path(plug.path)
+                if pp.is_dir():
+                    skill_entries.append((pp, plug.name))
+        for home_rel in (".micro_harness/skills", ".agents/skills"):
+            home_skills = pathlib.Path.home() / home_rel
+            if home_skills.is_dir():
+                skill_entries.append((home_skills, ""))
+
+        skill_dirs_key = tuple(
+            (str(d), plug_name, d.stat().st_mtime_ns if d.exists() else 0)
+            for d, plug_name in skill_entries
+        )
+        cached_skills = getattr(self, "_skill_reg_cache", None)
+        if cached_skills is not None and cached_skills[0] == skill_dirs_key:
+            return cached_skills[1]
+        skill_reg = SkillRegistry()
+        for d, plug_name in skill_entries:
+            skill_reg.scan(d, plugin=plug_name)
+        self._skill_reg_cache = (skill_dirs_key, skill_reg)
+        return skill_reg
 
     async def run(
         self,
@@ -794,39 +841,10 @@ class Runtime:
             return override, self._resolve_provider(override)
 
         from .prompts import assemble_system_prompt
-        from .skills import SkillRegistry, format_available_skills, make_skill_tool
+        from .skills import format_available_skills, make_skill_tool
         from ..tools.memory_tools import load_auto_memory_context
 
-        skill_dirs: list[pathlib.Path] = []
-        if self._workspace_root is not None:
-            for rel in (".mh/skills", ".claude/skills", ".agents/skills", "skills"):
-                cand = self._workspace_root / rel
-                if cand.is_dir():
-                    skill_dirs.append(cand)
-        if self._storage_path is not None:
-            ext_dir = self._storage_path / "extensions"
-            if ext_dir.is_dir():
-                skill_dirs.append(ext_dir)
-        for plug in self.extensions.plugins.values():
-            if plug.enabled and plug.path:
-                pp = pathlib.Path(plug.path)
-                if pp.is_dir():
-                    skill_dirs.append(pp)
-        for home_rel in (".micro_harness/skills", ".agents/skills"):
-            home_skills = pathlib.Path.home() / home_rel
-            if home_skills.is_dir():
-                skill_dirs.append(home_skills)
-
-        skill_dirs_key = tuple(
-            (str(d), d.stat().st_mtime_ns if d.exists() else 0)
-            for d in skill_dirs
-        )
-        cached_skills = getattr(self, "_skill_reg_cache", None)
-        if cached_skills is not None and cached_skills[0] == skill_dirs_key:
-            skill_reg = cached_skills[1]
-        else:
-            skill_reg = SkillRegistry(skill_dirs)
-            self._skill_reg_cache = (skill_dirs_key, skill_reg)
+        skill_reg = self.get_skill_registry()
 
         def _ensure_skill_tool() -> None:
             if skill_reg.list() and tools.get("skill") is None:
@@ -843,8 +861,9 @@ class Runtime:
         _ensure_skill_tool()
         if self._enable_extensions and tools.get("plugin_manage") is not None:
             def _on_plugin_installed(rec: Any) -> None:
+                self._skill_reg_cache = None
                 if getattr(rec, "path", ""):
-                    skill_reg.scan(rec.path)
+                    skill_reg.scan(rec.path, plugin=getattr(rec, "name", ""))
                     _ensure_skill_tool()
 
             for espec in self.extensions.tools(on_install=_on_plugin_installed):
@@ -977,6 +996,31 @@ class Runtime:
             ctx.add_message(user_msg)
             if scoped_memory is not None:
                 scoped_memory.append_session_message(user_msg)
+
+            # Expand `/<plugin>:<skill>` or `/<skill>` slash invocations directly into context.
+            stripped_prompt = (prompt or "").strip()
+            if stripped_prompt.startswith("/"):
+                import re as _re
+
+                m_skill = _re.match(r"^/([A-Za-z0-9_.:-]+)(?:\s+([\s\S]*))?$", stripped_prompt)
+                if m_skill:
+                    slash_cmd_name = m_skill.group(1)
+                    slash_cmd_args = (m_skill.group(2) or "").strip()
+                    from .commands import COMMAND_CATALOG
+
+                    builtin_cmds = {item["cmd"].lstrip("/").lower() for item in COMMAND_CATALOG}
+                    if slash_cmd_name.lower() not in builtin_cmds and skill_reg.get(slash_cmd_name) is not None:
+                        skill_payload = await skill_reg.activate_and_emit(
+                            slash_cmd_name,
+                            event_bus=self.event_bus,
+                            run_id=rid,
+                            agent_id=agent.id,
+                            session_id=sid,
+                        )
+                        expanded = skill_payload["text"]
+                        if slash_cmd_args:
+                            expanded += f"\n\n<command-args>\n{slash_cmd_args}\n</command-args>"
+                        ctx.add_message(Message(role=Role.USER, content=expanded))
 
         if combined_ctx:
             ctx.variables["_auto_memory"] = combined_ctx

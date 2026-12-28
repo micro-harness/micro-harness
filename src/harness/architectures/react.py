@@ -532,7 +532,13 @@ class ReActArchitecture(Architecture):
                             for t in pending_tool_tasks:
                                 if not t.done():
                                     t.cancel()
-                            await asyncio.gather(*pending_tool_tasks, return_exceptions=True)
+                            try:
+                                await asyncio.wait_for(
+                                    asyncio.gather(*pending_tool_tasks, return_exceptions=True),
+                                    timeout=1.5,
+                                )
+                            except asyncio.TimeoutError:
+                                pass
                             break
                         pending_tool_tasks -= done
                     steer_wait.cancel()
@@ -567,9 +573,11 @@ class ReActArchitecture(Architecture):
                         else:
                             if steer_wait in done:
                                 tools_interrupted_by_steer = True
+                            if not t.done():
+                                t.cancel()
                             try:
-                                await t
-                            except (asyncio.CancelledError, Exception):
+                                await asyncio.wait_for(t, timeout=1.5)
+                            except (asyncio.CancelledError, asyncio.TimeoutError, Exception):
                                 pass
                             break
 
@@ -582,6 +590,14 @@ class ReActArchitecture(Architecture):
                 ctx.steer_event.clear()
                 for _t in pre_exec_tasks.values():
                     _t.cancel()
+                if pre_exec_tasks:
+                    try:
+                        await asyncio.wait_for(
+                            asyncio.gather(*pre_exec_tasks.values(), return_exceptions=True),
+                            timeout=1.0,
+                        )
+                    except asyncio.TimeoutError:
+                        pass
                 pre_exec_tasks.clear()
                 for tc_item in tool_calls:
                     if tc_item.id not in results_by_id:
@@ -593,6 +609,17 @@ class ReActArchitecture(Architecture):
                             error="Interrupted by user force-steer.",
                         )
             elif ctx.cancelled:
+                for _t in pre_exec_tasks.values():
+                    _t.cancel()
+                if pre_exec_tasks:
+                    try:
+                        await asyncio.wait_for(
+                            asyncio.gather(*pre_exec_tasks.values(), return_exceptions=True),
+                            timeout=1.0,
+                        )
+                    except asyncio.TimeoutError:
+                        pass
+                pre_exec_tasks.clear()
                 for tc_item in tool_calls:
                     if tc_item.id not in results_by_id:
                         results_by_id[tc_item.id] = ToolResult(

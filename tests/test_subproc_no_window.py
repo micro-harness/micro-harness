@@ -31,13 +31,18 @@ def test_win_no_window_kwargs_matches_platform() -> None:
 def test_bash_tool_passes_no_window_flag_on_windows(tmp_path: pathlib.Path) -> None:
     run_shell_spec, _ = make_shell_tools(tmp_path)
     captured: list[dict[str, object]] = []
-    real_run = subprocess.run
 
-    def _spy(*args: object, **kwargs: object) -> subprocess.CompletedProcess[str]:
+    class _FakeProc:
+        returncode = 0
+
+        async def communicate(self) -> tuple[bytes, bytes]:
+            return (b"ok\n", b"")
+
+    async def _spy(*args: object, **kwargs: object) -> _FakeProc:
         captured.append(dict(kwargs))
-        return subprocess.CompletedProcess(args=args[0], returncode=0, stdout="ok\n", stderr="")
+        return _FakeProc()
 
-    with patch("harness.tools.BashTool.tool.subprocess.run", side_effect=_spy):
+    with patch("harness.tools.BashTool.tool.asyncio.create_subprocess_exec", side_effect=_spy):
         out = asyncio.run(run_shell_spec.fn(command="echo hi"))
     assert "exit=0" in out
     assert len(captured) == 1
@@ -45,7 +50,6 @@ def test_bash_tool_passes_no_window_flag_on_windows(tmp_path: pathlib.Path) -> N
         assert captured[0].get("creationflags") == subprocess.CREATE_NO_WINDOW
     else:
         assert "creationflags" not in captured[0]
-    assert real_run is not None
 
 
 def test_code_mode_tool_passes_no_window_flag_on_windows(tmp_path: pathlib.Path) -> None:

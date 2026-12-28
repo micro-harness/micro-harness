@@ -443,7 +443,8 @@ class SubagentDelegator:
             )
             return (
                 f"STARTED task_id={h.task_id} role={h.role} label={h.label} status=running. "
-                "Continue your own parallel task now, then call wait_for_subagent(task_id) when ready to combine results."
+                "Continue your own parallel task now. Results are delivered automatically when finished; "
+                "only call wait_for_subagent(task_id) if you need to block before proceeding."
             )
 
         @make_tool

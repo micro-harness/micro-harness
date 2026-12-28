@@ -40,6 +40,7 @@ COMMAND_CATALOG: tuple[dict[str, str], ...] = (
     {"cmd": "/session-memory", "desc": "Inspect or update rolling 10-section session memory"},
     {"cmd": "/dream", "desc": "Run 4-phase reflective memory consolidation (Dream)"},
     {"cmd": "/skills", "desc": "List loaded skills and their sources"},
+    {"cmd": "/plugin", "desc": "Manage plugins & marketplaces (marketplace add | install | list | remove | enable | disable)"},
     {"cmd": "/agents", "desc": "List built-in subagent presets and active subagents"},
     {"cmd": "/output-style", "desc": "View or set output style (built-in or .micro_harness/output-styles/*.md)"},
     {"cmd": "/stats", "desc": "Show session statistics (turns, tokens, cache hit rate, tools)"},
@@ -322,17 +323,104 @@ async def execute_slash_command(
         }
 
     if cmd == "/skills":
-        dirs: list[pathlib.Path] = []
-        if ws is not None:
-            for rel in (".mh/skills", ".claude/skills", ".agents/skills", "skills"):
-                if (ws / rel).is_dir():
-                    dirs.append(ws / rel)
-        for plug in runtime.extensions.plugins.values():
-            if plug.enabled and plug.path and pathlib.Path(plug.path).is_dir():
-                dirs.append(pathlib.Path(plug.path))
-        reg = SkillRegistry(dirs)
-        items = [f"- `{s.name}`: {s.description[:80]}" for s in reg.list()[:40]]
-        return {"ok": True, "command": cmd, "output": f"Loaded {len(reg.list())} skills:\n" + ("\n".join(items) if items else "(none)")}
+        reg = runtime.get_skill_registry() if hasattr(runtime, "get_skill_registry") else SkillRegistry()
+        all_skills = reg.list()
+        items = [f"- `/{s.slash_name}`: {s.description[:80]}" for s in all_skills[:60]]
+        return {"ok": True, "command": cmd, "output": f"Loaded {len(all_skills)} skills:\n" + ("\n".join(items) if items else "(none)")}
+
+    if cmd == "/plugin":
+        ext = getattr(runtime, "extensions", None)
+        if ext is None:
+            return {"ok": False, "error": "Extensions manager is not enabled."}
+        sub, _, rest = arg.partition(" ")
+        sub = sub.lower().strip()
+        rest = rest.strip()
+        try:
+            if not sub or sub == "list":
+                plugs = list(ext.plugins.values())
+                if not plugs:
+                    return {
+                        "ok": True,
+                        "command": cmd,
+                        "output": "No plugins installed.\nTry `/plugin marketplace add <owner/repo>` then `/plugin install <plugin>@<marketplace>`.",
+                    }
+                lines = [
+                    f"- `{p.name}` ({'enabled' if p.enabled else 'disabled'}, {len(p.skills)} skills, {len(p.mcp_servers)} MCPs)"
+                    + (f" from `{p.marketplace}`" if p.marketplace else "")
+                    for p in plugs
+                ]
+                return {"ok": True, "command": cmd, "output": f"Installed plugins ({len(plugs)}):\n" + "\n".join(lines)}
+
+            if sub == "marketplace":
+                msub, _, mrest = rest.partition(" ")
+                msub = msub.lower().strip()
+                mrest = mrest.strip()
+                if msub == "add":
+                    if not mrest:
+                        return {"ok": False, "error": "Usage: /plugin marketplace add <owner/repo | url | path>"}
+                    mrec = ext.add_marketplace(mrest)
+                    pnames = ", ".join(f"`{p.get('name')}`" for p in mrec.plugins if p.get("name")) or "(none)"
+                    return {
+                        "ok": True,
+                        "command": cmd,
+                        "marketplace": mrec.to_dict(),
+                        "output": f"Added marketplace: `{mrec.name}` ({len(mrec.plugins)} plugin(s): {pnames})\nInstall with: `/plugin install <plugin>@{mrec.name}`",
+                    }
+                if msub in ("", "list"):
+                    mps = list(ext.marketplaces.values())
+                    if not mps:
+                        return {"ok": True, "command": cmd, "output": "No marketplaces configured."}
+                    lines = [
+                        f"- `{m.name}` ({len(m.plugins)} plugin(s)): " + (", ".join(str(p.get("name") or "") for p in m.plugins) or "(none)")
+                        for m in mps
+                    ]
+                    return {"ok": True, "command": cmd, "output": "Marketplaces:\n" + "\n".join(lines)}
+                if msub in ("remove", "rm", "delete"):
+                    if not mrest:
+                        return {"ok": False, "error": "Usage: /plugin marketplace remove <name>"}
+                    ext.remove_marketplace(mrest)
+                    return {"ok": True, "command": cmd, "output": f"Removed marketplace: `{mrest}`"}
+                if msub == "update":
+                    updated = ext.update_marketplace(mrest)
+                    names = ", ".join(f"`{m.name}`" for m in updated) or "(none)"
+                    return {"ok": True, "command": cmd, "output": f"Updated marketplace(s): {names}"}
+                return {"ok": False, "error": "Usage: /plugin marketplace <add <source> | list | remove <name> | update [name]>"}
+
+            if sub == "install":
+                if not rest:
+                    return {"ok": False, "error": "Usage: /plugin install <plugin@marketplace | owner/repo | url | path>"}
+                rec = ext.install_plugin(rest)
+                runtime._skill_reg_cache = None
+                slash_list = [f"`/{rec.name}:{s}`" for s in rec.skills[:12]]
+                more = f" (+{len(rec.skills) - 12} more)" if len(rec.skills) > 12 else ""
+                skills_note = f"\nSlash commands: {', '.join(slash_list)}{more}" if slash_list else ""
+                return {
+                    "ok": True,
+                    "command": cmd,
+                    "plugin": rec.to_dict(),
+                    "output": f"Installed `{rec.name}`. Plugin is now active ({len(rec.skills)} skill(s), {len(rec.mcp_servers)} MCP(s)).{skills_note}",
+                }
+
+            if sub in ("remove", "uninstall", "rm"):
+                if not rest:
+                    return {"ok": False, "error": "Usage: /plugin remove <name>"}
+                ext.remove_plugin(rest)
+                runtime._skill_reg_cache = None
+                return {"ok": True, "command": cmd, "output": f"Removed plugin: `{rest}`"}
+
+            if sub in ("enable", "disable"):
+                if not rest:
+                    return {"ok": False, "error": f"Usage: /plugin {sub} <name>"}
+                rec = ext.toggle_plugin(rest, sub == "enable")
+                runtime._skill_reg_cache = None
+                return {"ok": True, "command": cmd, "plugin": rec.to_dict(), "output": f"Plugin `{rec.name}` {'enabled' if rec.enabled else 'disabled'}."}
+
+            return {
+                "ok": False,
+                "error": "Usage: /plugin <marketplace add <source> | install <spec> | list | enable <name> | disable <name> | remove <name>>",
+            }
+        except Exception as exc:
+            return {"ok": False, "error": str(exc)}
 
     if cmd == "/agents":
         from ..swarm.delegation import BUILTIN_AGENT_PRESETS

@@ -343,7 +343,7 @@ class SSEServer:
                 path == "/"
                 or path.startswith("/assets/")
                 or path.startswith("/web/")
-                or path in ("/index.html", "/logo-mark.svg", "/logo.svg", "/favicon.ico", "/manifest.webmanifest")
+                or path in ("/index.html", "/logo-mark.svg", "/logo-mark.png", "/logo-mark.jpg", "/logo.svg", "/favicon.ico", "/manifest.webmanifest")
             ):
                 if await handle_static_routes(self, method, path, writer):
                     return
@@ -781,6 +781,7 @@ class SSEServer:
                     return
                 try:
                     rec = self.runtime.extensions.install_plugin(src, name=str(payload.get("name") or ""))
+                    self.runtime._skill_reg_cache = None
                 except Exception as exc:
                     await self._send_json(writer, "400 Bad Request", {"error": str(exc)})
                     return
@@ -791,10 +792,56 @@ class SSEServer:
                 payload = json.loads(body.decode("utf-8")) if body else {}
                 try:
                     rec = self.runtime.extensions.toggle_plugin(str(payload.get("name", "")), bool(payload.get("enabled", True)))
+                    self.runtime._skill_reg_cache = None
                 except KeyError as exc:
                     await self._send_json(writer, "404 Not Found", {"error": str(exc)})
                     return
                 await self._send_json(writer, "200 OK", {"ok": True, "plugin": rec.to_dict()})
+                return
+
+            if method == "POST" and path == "/extensions/plugins/remove":
+                payload = json.loads(body.decode("utf-8")) if body else {}
+                try:
+                    self.runtime.extensions.remove_plugin(str(payload.get("name", "")))
+                    self.runtime._skill_reg_cache = None
+                except KeyError as exc:
+                    await self._send_json(writer, "404 Not Found", {"error": str(exc)})
+                    return
+                await self._send_json(writer, "200 OK", {"ok": True})
+                return
+
+            if method == "POST" and path == "/extensions/marketplaces/add":
+                payload = json.loads(body.decode("utf-8")) if body else {}
+                src = str(payload.get("source") or "").strip()
+                if not src:
+                    await self._send_json(writer, "400 Bad Request", {"error": "source is required"})
+                    return
+                try:
+                    mrec = self.runtime.extensions.add_marketplace(src, name=str(payload.get("name") or ""))
+                except Exception as exc:
+                    await self._send_json(writer, "400 Bad Request", {"error": str(exc)})
+                    return
+                await self._send_json(writer, "200 OK", {"ok": True, "marketplace": mrec.to_dict()})
+                return
+
+            if method == "POST" and path == "/extensions/marketplaces/remove":
+                payload = json.loads(body.decode("utf-8")) if body else {}
+                try:
+                    self.runtime.extensions.remove_marketplace(str(payload.get("name", "")))
+                except KeyError as exc:
+                    await self._send_json(writer, "404 Not Found", {"error": str(exc)})
+                    return
+                await self._send_json(writer, "200 OK", {"ok": True})
+                return
+
+            if method == "POST" and path == "/extensions/marketplaces/update":
+                payload = json.loads(body.decode("utf-8")) if body else {}
+                try:
+                    updated = self.runtime.extensions.update_marketplace(str(payload.get("name") or ""))
+                except Exception as exc:
+                    await self._send_json(writer, "400 Bad Request", {"error": str(exc)})
+                    return
+                await self._send_json(writer, "200 OK", {"ok": True, "marketplaces": [m.to_dict() for m in updated]})
                 return
 
             if method == "POST" and path == "/extensions/mcps/install":
@@ -826,7 +873,20 @@ class SSEServer:
             if method == "GET" and path == "/commands":
                 from ..core.commands import COMMAND_CATALOG
 
-                await self._send_json(writer, "200 OK", {"commands": list(COMMAND_CATALOG)})
+                cmds = [dict(c) for c in COMMAND_CATALOG]
+                seen = {c["cmd"].lower() for c in cmds}
+                if hasattr(self.runtime, "get_skill_registry"):
+                    for sk in self.runtime.get_skill_registry().list():
+                        scmd = f"/{sk.slash_name}"
+                        if scmd.lower() not in seen:
+                            seen.add(scmd.lower())
+                            cmds.append({
+                                "cmd": scmd,
+                                "desc": sk.description or (f"Skill from {sk.plugin}" if sk.plugin else "Skill"),
+                                "kind": "skill",
+                                "plugin": sk.plugin,
+                            })
+                await self._send_json(writer, "200 OK", {"commands": cmds})
                 return
 
             if method == "POST" and path == "/commands/run":

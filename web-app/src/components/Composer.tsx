@@ -11,7 +11,7 @@ const SLASH_CMDS = [
   { cmd: '/workspace', desc: 'Select or browse active workspace directory' },
   { cmd: '/continue', desc: 'Continue stopped turn with the active model' },
   { cmd: '/settings', desc: 'Open Settings (Flow Graph UI, Mirage, Plugins, MCPs)' },
-  { cmd: '/plugin', desc: 'Install or manage plugins: /plugin install <github_url>' },
+  { cmd: '/plugin', desc: 'Plugins & marketplaces (/plugin marketplace add | install | list)' },
   { cmd: '/automation', desc: 'Create, list, pause, resume, run, or delete automations' },
   { cmd: '/compact', desc: 'Compact conversation history into a structured summary' },
   { cmd: '/context', desc: 'Show live context token breakdown and cache budget' },
@@ -99,6 +99,7 @@ export function Composer({
   onToggleGenui,
   onSlash,
   onPreviewImage,
+  commands = [],
 }: {
   mode: string;
   modelLabel: string;
@@ -125,6 +126,7 @@ export function Composer({
   onToggleGenui: () => void;
   onSlash: (cmd: string) => void;
   onPreviewImage?: (img: ImagePayload) => void;
+  commands?: Array<{ cmd: string; desc: string; kind?: string; plugin?: string }>;
 }) {
   const [text, setText] = useState('');
   const [images, setImages] = useState<ImagePayload[]>([]);
@@ -188,25 +190,63 @@ export function Composer({
     };
   }, [openMenu]);
 
+  const mergedCmds: Array<{ cmd: string; desc: string; kind?: string }> = [...SLASH_CMDS];
+  const seenCmds = new Set(SLASH_CMDS.map((c) => c.cmd.toLowerCase()));
+  for (const c of commands) {
+    if (c?.cmd && !seenCmds.has(c.cmd.toLowerCase())) {
+      seenCmds.add(c.cmd.toLowerCase());
+      mergedCmds.push(c);
+    }
+  }
+
+  const slashQuery = text.toLowerCase();
   const slashMatches =
     text.startsWith('/') && !text.includes(' ') && !text.includes('\n')
-      ? SLASH_CMDS.filter((c) => c.cmd.startsWith(text.toLowerCase()))
+      ? mergedCmds.filter((c) => {
+          const lc = c.cmd.toLowerCase();
+          return lc.startsWith(slashQuery) || (slashQuery.length > 1 && lc.includes(slashQuery.slice(1)));
+        })
       : [];
+
+  const selectSlashItem = (item: { cmd: string; kind?: string }) => {
+    if (item.cmd === '/plugin' || item.kind === 'skill') {
+      setText(`${item.cmd} `);
+      setSlashIdx(0);
+      return;
+    }
+    setText('');
+    setSlashIdx(0);
+    onSlash(item.cmd);
+  };
 
   const submit = () => {
     const trimmed = text.trim();
     if (!trimmed && !images.length) return;
     if (trimmed.startsWith('/')) {
       if (slashMatches.length) {
-        const target = slashMatches[Math.min(slashIdx, slashMatches.length - 1)].cmd;
-        if (target === '/plugin') {
+        const picked = slashMatches[Math.min(slashIdx, slashMatches.length - 1)];
+        if (picked.cmd === '/plugin') {
           setText('/plugin install ');
+          setSlashIdx(0);
+          return;
+        }
+        if (picked.kind === 'skill') {
+          // If user typed exact skill command without args and pressed Enter, run it directly as a prompt.
+          if (trimmed.toLowerCase() === picked.cmd.toLowerCase()) {
+            const imgs = images;
+            setImages([]);
+            setText('');
+            setSlashIdx(0);
+            onSend(picked.cmd, imgs);
+            return;
+          }
+          setText(`${picked.cmd} `);
           setSlashIdx(0);
           return;
         }
         setText('');
         setSlashIdx(0);
-        onSlash(target);
+        onSlash(picked.cmd);
         return;
       }
       const head = trimmed.split(/\s+/)[0].toLowerCase();
@@ -238,7 +278,7 @@ export function Composer({
             <button
               key={item.cmd}
               className={`slash-item${i === slashIdx ? ' active' : ''}`}
-              onClick={() => { setText(''); setSlashIdx(0); onSlash(item.cmd); }}
+              onClick={() => selectSlashItem(item)}
             >
               <span className="cmd">{item.cmd}</span>
               <span className="desc">{item.desc}</span>

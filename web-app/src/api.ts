@@ -430,6 +430,7 @@ export class HarnessApi {
     return res.json() as Promise<{ ok: boolean; recap: string | null; disabled?: boolean }>;
   }
   cancelRun(runId: string) { return this.post(`/runs/${encodeURIComponent(runId)}/cancel`, {}); }
+  cancelSession(sessionId: string) { return this.post(`/sessions/${encodeURIComponent(sessionId)}/cancel`, {}); }
   answerQuestion(
     questionId: string,
     payload: {
@@ -441,6 +442,10 @@ export class HarnessApi {
   ) {
     return this.post<{ ok: boolean; question_id: string }>('/questions/answer', { question_id: questionId, ...payload });
   }
+  getCommands() {
+    return this.get<{ commands: Array<{ cmd: string; desc: string; kind?: string; plugin?: string }> }>('/commands');
+  }
+
   runSlashCommand(command: string, sessionId: string) {
     return this.post<{
       ok: boolean;

@@ -249,45 +249,60 @@ def make_shell_tools(
 
         argv = _build_argv(command)
 
-        def _exec() -> str:
-            from ...core.subproc import win_no_window_kwargs
+        from ...core.subproc import win_no_window_kwargs
 
+        proc = await asyncio.create_subprocess_exec(
+            *argv,
+            cwd=str(cwd),
+            stdout=asyncio.subprocess.PIPE,
+            stderr=asyncio.subprocess.PIPE,
+            **win_no_window_kwargs(),
+        )
+        try:
+            out_b, err_b = await asyncio.wait_for(proc.communicate(), timeout=timeout_seconds)
+        except asyncio.CancelledError:
             try:
-                proc = subprocess.run(
-                    argv,
-                    cwd=str(cwd),
-                    capture_output=True,
-                    text=True,
-                    timeout=timeout_seconds,
-                    errors="replace",
-                    **win_no_window_kwargs(),
-                )
-            except subprocess.TimeoutExpired as exc:
-                parts: list[str] = [f"exit=timeout({timeout_seconds}s)"]
-                if exc.stdout:
-                    out_s = exc.stdout.decode("utf-8", errors="replace") if isinstance(exc.stdout, bytes) else str(exc.stdout)
-                    parts.append(_head_tail(out_s.rstrip()))
-                if exc.stderr:
-                    err_s = exc.stderr.decode("utf-8", errors="replace") if isinstance(exc.stderr, bytes) else str(exc.stderr)
-                    parts.append("[stderr]\n" + _head_tail(err_s.rstrip()))
-                parts.append("[hint] Command timed out; narrow scope, increase timeout_seconds, or pass background=true.")
-                return "\n".join(parts)
+                proc.kill()
+            except ProcessLookupError:
+                pass
+            try:
+                await asyncio.wait_for(proc.wait(), timeout=2.0)
+            except Exception:
+                pass
+            raise
+        except asyncio.TimeoutError:
+            try:
+                proc.kill()
+            except ProcessLookupError:
+                pass
+            try:
+                out_b, err_b = await asyncio.wait_for(proc.communicate(), timeout=2.0)
+            except Exception:
+                out_b, err_b = b"", b""
+            parts: list[str] = [f"exit=timeout({timeout_seconds}s)"]
+            if out_b:
+                parts.append(_head_tail(out_b.decode("utf-8", errors="replace").rstrip()))
+            if err_b:
+                parts.append("[stderr]\n" + _head_tail(err_b.decode("utf-8", errors="replace").rstrip()))
+            parts.append("[hint] Command timed out; narrow scope, increase timeout_seconds, or pass background=true.")
+            return "\n".join(parts)
 
-            parts = []
-            if proc.stdout:
-                parts.append(_head_tail(proc.stdout.rstrip()))
-            if proc.stderr:
-                parts.append("[stderr]\n" + _head_tail(proc.stderr.rstrip()))
-            body = "\n".join(parts)
-            is_err, sem_msg = interpret_command_result(command, proc.returncode, proc.stdout or "", proc.stderr or "")
-            if not is_err and sem_msg and not body:
-                return f"exit={proc.returncode} ({sem_msg})"
-            hint = _stderr_hint(proc.returncode, body) if is_err else ""
-            if sem_msg and not is_err:
-                return f"exit={proc.returncode} ({sem_msg})\n{body}" if body else f"exit={proc.returncode} ({sem_msg})"
-            return f"exit={proc.returncode}\n{body}{hint}" if body else f"exit={proc.returncode}"
-
-        return await asyncio.to_thread(_exec)
+        out_s = (out_b or b"").decode("utf-8", errors="replace")
+        err_s = (err_b or b"").decode("utf-8", errors="replace")
+        rc = int(proc.returncode or 0)
+        parts = []
+        if out_s:
+            parts.append(_head_tail(out_s.rstrip()))
+        if err_s:
+            parts.append("[stderr]\n" + _head_tail(err_s.rstrip()))
+        body = "\n".join(parts)
+        is_err, sem_msg = interpret_command_result(command, rc, out_s, err_s)
+        if not is_err and sem_msg and not body:
+            return f"exit={rc} ({sem_msg})"
+        hint = _stderr_hint(rc, body) if is_err else ""
+        if sem_msg and not is_err:
+            return f"exit={rc} ({sem_msg})\n{body}" if body else f"exit={rc} ({sem_msg})"
+        return f"exit={rc}\n{body}{hint}" if body else f"exit={rc}"
 
     async def shell_job(
         action: str = "list",

@@ -152,6 +152,7 @@ export function App() {
   const [sessionId, setSessionId] = useState(() => `sess_${Math.random().toString(16).slice(2, 14)}`);
   const [tabs, setTabs] = useState<TabItem[]>(() => [{ id: sessionId, title: 'New session' }]);
   const [sessions, setSessions] = useState<SessionInfo[]>([]);
+  const [slashCommands, setSlashCommands] = useState<Array<{ cmd: string; desc: string; kind?: string; plugin?: string }>>([]);
   const [entries, setEntries] = useState<ChatEntry[]>([]);
   const [todos, setTodos] = useState<TodoItem[]>([]);
   const [, setInjections] = useState<string[]>([]);
@@ -276,12 +277,16 @@ export function App() {
 
   const refreshMeta = useCallback(async () => {
     try {
-      const [h, s, sess, provs] = await Promise.all([
+      const [h, s, sess, provs, cmdsRes] = await Promise.all([
         api.health(),
         api.settings(),
         api.sessions(),
         api.providers('').catch(() => null),
+        api.getCommands().catch(() => null),
       ]);
+      if (cmdsRes && Array.isArray(cmdsRes.commands)) {
+        setSlashCommands(cmdsRes.commands);
+      }
       if (provs && Array.isArray(provs.configured)) {
         setHasConfiguredProvider(provs.configured.length > 0);
       }
@@ -1418,6 +1423,7 @@ export function App() {
             }}
           />
           <Composer
+            commands={slashCommands}
             onPreviewImage={setPreviewImage}
             mode={permissionMode}
             modelLabel={`${shortModel}${provider ? ` ${provider}` : ''}`}
@@ -1459,6 +1465,7 @@ export function App() {
               const st = getSessionState(targetSid);
               st.abortCtrl?.abort();
               if (st.runId) void api.cancelRun(st.runId).catch(() => {});
+              void api.cancelSession(targetSid).catch(() => {});
               mutateSession(targetSid, (cur) => {
                 cur.pendingQuestion = null;
                 cur.streaming = false;
@@ -1496,30 +1503,23 @@ export function App() {
               else if (cmd === '/continue') void sendPrompt('', [], { continueRun: true });
               else if (cmd === '/settings') setModal('settings');
               else if (cmd === '/plugin') {
-                if (sub === 'install' && arg) {
+                if (!sub) {
+                  setModal('extensions');
+                } else {
+                  const targetSid = sessionIdRef.current;
                   try {
-                    pushToast('Installing plugin...', 'info');
-                    const r = await api.installPlugin(arg);
-                    const plug = (r as { plugin?: { name?: string; format?: string; skills?: string[]; mcp_servers?: string[] } }).plugin;
-                    const skCount = plug?.skills?.length ?? 0;
-                    const mcpCount = plug?.mcp_servers?.length ?? 0;
-                    const summary = `${skCount} skill(s), ${mcpCount} tool(s)/MCP(s) added`;
-                    updateSessionEntries(sessionIdRef.current, (prev) => [
+                    pushToast(sub === 'marketplace' ? 'Updating marketplace...' : 'Running /plugin...', 'info');
+                    const r = await api.runSlashCommand(line, targetSid);
+                    const msg = r.output || r.error || 'Done';
+                    updateSessionEntries(targetSid, (prev) => [
                       ...prev,
-                      {
-                        id: nextId('p'),
-                        kind: 'assistant',
-                        text: plug
-                          ? `Installed plugin \`${plug.name}\` (${plug.format || 'generic'}) · **${summary}**${skCount ? ` · skills: ${plug!.skills!.join(', ')}` : ''}${mcpCount ? ` · mcps: ${plug!.mcp_servers!.join(', ')}` : ''}`
-                          : `Installed plugin: \`${JSON.stringify(r)}\``,
-                      },
+                      { id: nextId('p'), kind: 'assistant', text: msg },
                     ]);
-                    pushToast(`Installed ${plug?.name || 'plugin'} (${summary})`, 'ok');
+                    pushToast(sub === 'install' ? 'Plugin installed' : 'Plugin command complete', 'ok');
+                    void refreshMeta();
                   } catch (e) {
                     pushToast(String(e), 'err');
                   }
-                } else {
-                  setModal('extensions');
                 }
               }
               else if (cmd === '/automation') setModal('automations');

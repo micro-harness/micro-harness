@@ -32,6 +32,19 @@ from ..tools.base import ToolSpec, tool as make_tool
 
 
 @dataclass(slots=True)
+class MarketplaceRecord:
+    name: str
+    source: str
+    path: str
+    description: str = ""
+    owner: dict[str, Any] = field(default_factory=dict)
+    plugins: list[dict[str, Any]] = field(default_factory=list)
+
+    def to_dict(self) -> dict[str, Any]:
+        return asdict(self)
+
+
+@dataclass(slots=True)
 class PluginRecord:
     name: str
     source: str
@@ -40,6 +53,7 @@ class PluginRecord:
     enabled: bool = True
     version: str = ""
     description: str = ""
+    marketplace: str = ""
     skills: list[str] = field(default_factory=list)
     mcp_servers: list[str] = field(default_factory=list)
 
@@ -160,14 +174,65 @@ def search_skills_sh(query: str, limit: int = 8, timeout: float = 8.0) -> list[d
     return out
 
 
+def _rmtree_safe(path: pathlib.Path) -> None:
+    if not path.exists():
+        return
+    def _handle_ro(func: Any, p: str, _exc: Any) -> None:
+        try:
+            os.chmod(p, stat.S_IWRITE)
+            func(p)
+        except Exception:
+            pass
+    shutil.rmtree(path, onerror=_handle_ro)
+
+
+def _git_clone(clone_url: str, dest: pathlib.Path, *, branch: str = "") -> None:
+    from ..core.subproc import win_no_window_kwargs
+
+    _rmtree_safe(dest)
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    cmd = ["git", "clone", "--depth", "1"]
+    if branch:
+        cmd.extend(["--branch", branch])
+    cmd.extend([clone_url, str(dest)])
+    proc = subprocess.run(cmd, capture_output=True, text=True, timeout=60, **win_no_window_kwargs())
+    if proc.returncode != 0:
+        raise RuntimeError(f"git clone failed: {proc.stderr.strip() or proc.stdout.strip()}")
+
+
+def detect_marketplace_manifest(root: pathlib.Path) -> dict[str, Any]:
+    """Read `.claude-plugin/marketplace.json` or `marketplace.json`, or infer a single-plugin marketplace."""
+    for cand in (root / ".claude-plugin" / "marketplace.json", root / "marketplace.json"):
+        if cand.is_file():
+            raw = json.loads(cand.read_text(encoding="utf-8"))
+            if not isinstance(raw, dict):
+                raise ValueError(f"Invalid marketplace manifest in {cand}")
+            plugins = [p for p in (raw.get("plugins") or []) if isinstance(p, dict) and p.get("name")]
+            return {
+                "name": str(raw.get("name") or root.name).strip(),
+                "description": str(raw.get("description") or "").strip(),
+                "owner": raw.get("owner") if isinstance(raw.get("owner"), dict) else {},
+                "plugins": plugins,
+            }
+    info = detect_plugin_manifest(root)
+    return {
+        "name": root.name,
+        "description": info.get("description", ""),
+        "owner": {},
+        "plugins": [{"name": info["name"] or root.name, "source": "./", "description": info.get("description", "")}],
+    }
+
+
 class ExtensionManager:
-    """Manages installed plugins and MCP servers with persistent enable/disable toggles."""
+    """Manages installed plugins, marketplaces, and MCP servers with persistent enable/disable toggles."""
 
     def __init__(self, storage_dir: str | pathlib.Path | None = None) -> None:
         self._base = pathlib.Path(storage_dir) if storage_dir else None
         self._plugins_dir = (self._base / "plugins") if self._base else None
+        self._marketplaces_dir = (self._base / "marketplaces") if self._base else None
         self._state_file = (self._base / "extensions.json") if self._base else None
         self.plugins: dict[str, PluginRecord] = {}
+        self.marketplaces: dict[str, MarketplaceRecord] = {}
         self.mcps: dict[str, McpServerRecord] = {}
         self._load()
 
@@ -179,6 +244,10 @@ class ExtensionManager:
         except Exception:
             return
         dirty = False
+        for item in raw.get("marketplaces", []):
+            if isinstance(item, dict) and item.get("name"):
+                mrec = MarketplaceRecord(**{k: v for k, v in item.items() if k in MarketplaceRecord.__slots__})
+                self.marketplaces[mrec.name] = mrec
         for item in raw.get("plugins", []):
             if isinstance(item, dict) and item.get("name"):
                 rec = PluginRecord(**{k: v for k, v in item.items() if k in PluginRecord.__slots__})
@@ -202,6 +271,7 @@ class ExtensionManager:
             return
         self._state_file.parent.mkdir(parents=True, exist_ok=True)
         payload = {
+            "marketplaces": [m.to_dict() for m in self.marketplaces.values()],
             "plugins": [p.to_dict() for p in self.plugins.values()],
             "mcps": [m.to_dict() for m in self.mcps.values()],
         }
@@ -209,45 +279,174 @@ class ExtensionManager:
 
     def snapshot(self) -> dict[str, Any]:
         return {
+            "marketplaces": [m.to_dict() for m in self.marketplaces.values()],
             "plugins": [p.to_dict() for p in self.plugins.values()],
             "mcps": [m.to_dict() for m in self.mcps.values()],
         }
 
-    def install_plugin(self, source: str, *, name: str = "") -> PluginRecord:
-        """Install a plugin from a GitHub URL or existing local directory."""
+    def add_marketplace(self, source: str, *, name: str = "") -> MarketplaceRecord:
+        """Register a plugin marketplace from a GitHub `owner/repo`, URL, or local directory."""
         src = source.strip()
+        if not src:
+            raise ValueError("Marketplace source is required.")
+        local_src = pathlib.Path(src)
+        if local_src.is_dir():
+            target = local_src.resolve()
+        else:
+            clone_url, repo_name, branch, subdir = parse_github_url(src)
+            if self._marketplaces_dir is None:
+                raise RuntimeError("Persistent storage directory required to clone GitHub marketplaces.")
+            tmp_dest = self._marketplaces_dir / re.sub(r"[^A-Za-z0-9_.-]+", "-", name.strip() or repo_name)
+            _git_clone(clone_url, tmp_dest, branch=branch)
+            target = (tmp_dest / subdir).resolve() if subdir else tmp_dest.resolve()
+            if not target.is_relative_to(tmp_dest.resolve()):
+                _rmtree_safe(tmp_dest)
+                raise ValueError(f"Marketplace subdirectory escapes repository root: {subdir!r}")
+
+        meta = detect_marketplace_manifest(target)
+        mname = name.strip() or meta["name"] or target.name
+        if self._marketplaces_dir is not None and not local_src.is_dir():
+            final_dest = self._marketplaces_dir / re.sub(r"[^A-Za-z0-9_.-]+", "-", mname)
+            if final_dest.resolve() != target and target.parent == self._marketplaces_dir:
+                _rmtree_safe(final_dest)
+                target.rename(final_dest)
+                target = final_dest.resolve()
+
+        rec = MarketplaceRecord(
+            name=mname,
+            source=src,
+            path=str(target),
+            description=meta["description"],
+            owner=meta["owner"],
+            plugins=meta["plugins"],
+        )
+        self.marketplaces[mname] = rec
+        self._save()
+        return rec
+
+    def remove_marketplace(self, name: str) -> None:
+        key = name.strip()
+        rec = self.marketplaces.pop(key, None)
+        if rec is None:
+            raise KeyError(f"Unknown marketplace: {name}")
+        if self._marketplaces_dir is not None and rec.path:
+            p = pathlib.Path(rec.path)
+            if p.is_dir() and p.resolve().is_relative_to(self._marketplaces_dir.resolve()):
+                _rmtree_safe(p)
+        self._save()
+
+    def update_marketplace(self, name: str = "") -> list[MarketplaceRecord]:
+        from ..core.subproc import win_no_window_kwargs
+
+        targets = [self.marketplaces[name.strip()]] if name.strip() else list(self.marketplaces.values())
+        if name.strip() and not targets:
+            raise KeyError(f"Unknown marketplace: {name}")
+        updated: list[MarketplaceRecord] = []
+        for rec in targets:
+            p = pathlib.Path(rec.path)
+            if (p / ".git").is_dir():
+                proc = subprocess.run(["git", "-C", str(p), "pull", "--ff-only"], capture_output=True, text=True, timeout=60, **win_no_window_kwargs())
+                if proc.returncode != 0:
+                    raise RuntimeError(f"git pull failed for {rec.name}: {proc.stderr.strip() or proc.stdout.strip()}")
+            meta = detect_marketplace_manifest(p)
+            rec.description = meta["description"]
+            rec.owner = meta["owner"]
+            rec.plugins = meta["plugins"]
+            updated.append(rec)
+        self._save()
+        return updated
+
+    def _resolve_marketplace_plugin(self, spec: str) -> tuple[str, pathlib.Path | None, str, str]:
+        """Resolve `<plugin>@<marketplace>` into `(plugin_name, local_dir_or_none, remote_source, marketplace_name)`."""
+        pname, _, mname = spec.rpartition("@")
+        pname, mname = pname.strip(), mname.strip()
+        if not pname or not mname:
+            raise ValueError(f"Invalid marketplace plugin spec: {spec!r}. Expected <plugin>@<marketplace>.")
+        mrec = self.marketplaces.get(mname)
+        if mrec is None:
+            for k, v in self.marketplaces.items():
+                if k.lower() == mname.lower():
+                    mrec = v
+                    break
+        if mrec is None:
+            raise KeyError(f"Unknown marketplace: {mname!r}. Run `/plugin marketplace add <owner/repo>` first.")
+        entry: dict[str, Any] | None = None
+        for item in mrec.plugins:
+            if str(item.get("name") or "").strip().lower() == pname.lower():
+                entry = item
+                break
+        if entry is None:
+            avail = ", ".join(str(p.get("name") or "") for p in mrec.plugins) or "(none)"
+            raise KeyError(f"Plugin {pname!r} not found in marketplace {mrec.name!r}. Available: {avail}")
+
+        raw_src = entry.get("source", "./")
+        resolved_name = str(entry.get("name") or pname).strip()
+        if isinstance(raw_src, str):
+            s = raw_src.strip() or "./"
+            if s.startswith(".") or not ("/" in s and not s.startswith("/")):
+                mroot = pathlib.Path(mrec.path).resolve()
+                sub = (mroot / s).resolve()
+                if not sub.is_relative_to(mroot):
+                    raise ValueError(f"Marketplace plugin source escapes root: {s!r}")
+                return resolved_name, sub, "", mrec.name
+            return resolved_name, None, s, mrec.name
+        if isinstance(raw_src, dict):
+            kind = str(raw_src.get("source") or "").lower()
+            if kind == "github":
+                repo = str(raw_src.get("repo") or "").strip()
+                ref = str(raw_src.get("ref") or "").strip()
+                url = f"https://github.com/{repo}" + (f"/tree/{ref}" if ref else "")
+                return resolved_name, None, url, mrec.name
+            if kind == "url":
+                return resolved_name, None, str(raw_src.get("url") or "").strip(), mrec.name
+            raise ValueError(f"Unsupported marketplace plugin source type: {kind!r}")
+        raise ValueError(f"Unsupported marketplace plugin source: {raw_src!r}")
+
+    def install_plugin(self, source: str, *, name: str = "") -> PluginRecord:
+        """Install a plugin from `<plugin>@<marketplace>`, a GitHub URL/`owner/repo`, or a local directory."""
+        src = source.strip()
+        marketplace_name = ""
         local_src = pathlib.Path(src)
         subdir = ""
-        if local_src.is_dir():
+        if "@" in src and not src.startswith("git@") and not local_src.is_dir():
+            resolved_name, mp_local, mp_remote, marketplace_name = self._resolve_marketplace_plugin(src)
+            if not name.strip():
+                name = resolved_name
+            if mp_local is not None:
+                if self._plugins_dir is None:
+                    target = mp_local
+                    repo_name = resolved_name
+                else:
+                    dest = self._plugins_dir / re.sub(r"[^A-Za-z0-9_.-]+", "-", name or resolved_name)
+                    _rmtree_safe(dest)
+                    dest.parent.mkdir(parents=True, exist_ok=True)
+                    shutil.copytree(mp_local, dest, ignore=shutil.ignore_patterns(".git"))
+                    target = dest.resolve()
+                    repo_name = resolved_name
+            else:
+                src_to_clone = mp_remote
+                clone_url, repo_name, branch, subdir = parse_github_url(src_to_clone)
+                if self._plugins_dir is None:
+                    raise RuntimeError("Persistent storage directory required to clone GitHub plugins.")
+                dest = self._plugins_dir / re.sub(r"[^A-Za-z0-9_.-]+", "-", name.strip() or repo_name)
+                _git_clone(clone_url, dest, branch=branch)
+                target = (dest / subdir).resolve() if subdir else dest.resolve()
+                if not target.is_relative_to(dest.resolve()):
+                    _rmtree_safe(dest)
+                    raise ValueError(f"Plugin subdirectory escapes repository root: {subdir!r}")
+        elif local_src.is_dir():
             repo_name = local_src.name
             target = local_src.resolve()
         else:
             clone_url, repo_name, branch, subdir = parse_github_url(src)
             if self._plugins_dir is None:
                 raise RuntimeError("Persistent storage directory required to clone GitHub plugins.")
-            self._plugins_dir.mkdir(parents=True, exist_ok=True)
             dest_name = name.strip() or repo_name
             dest = self._plugins_dir / re.sub(r"[^A-Za-z0-9_.-]+", "-", dest_name)
-            if dest.exists():
-                def _handle_ro(func: Any, path: str, _exc: Any) -> None:
-                    try:
-                        os.chmod(path, stat.S_IWRITE)
-                        func(path)
-                    except Exception:
-                        pass
-                shutil.rmtree(dest, onerror=_handle_ro)
-            from ..core.subproc import win_no_window_kwargs
-
-            cmd = ["git", "clone", "--depth", "1"]
-            if branch:
-                cmd.extend(["--branch", branch])
-            cmd.extend([clone_url, str(dest)])
-            proc = subprocess.run(cmd, capture_output=True, text=True, timeout=60, **win_no_window_kwargs())
-            if proc.returncode != 0:
-                raise RuntimeError(f"git clone failed: {proc.stderr.strip() or proc.stdout.strip()}")
+            _git_clone(clone_url, dest, branch=branch)
             target = (dest / subdir).resolve() if subdir else dest.resolve()
             if not target.is_relative_to(dest.resolve()):
-                shutil.rmtree(dest, ignore_errors=True)
+                _rmtree_safe(dest)
                 raise ValueError(f"Plugin subdirectory escapes repository root: {subdir!r}")
 
         info = detect_plugin_manifest(target)
@@ -280,12 +479,27 @@ class ExtensionManager:
             enabled=True,
             version=info["version"],
             description=info["description"],
+            marketplace=marketplace_name,
             skills=info["skills"],
             mcp_servers=added_mcps,
         )
         self.plugins[plugin_name] = rec
         self._save()
         return rec
+
+    def remove_plugin(self, name: str) -> None:
+        key = name.strip()
+        rec = self.plugins.pop(key, None)
+        if rec is None:
+            raise KeyError(f"Unknown plugin: {name}")
+        for mname in list(self.mcps.keys()):
+            if self.mcps[mname].plugin == rec.name:
+                self.mcps.pop(mname, None)
+        if self._plugins_dir is not None and rec.path:
+            p = pathlib.Path(rec.path)
+            if p.is_dir() and p.resolve().is_relative_to(self._plugins_dir.resolve()):
+                _rmtree_safe(p)
+        self._save()
 
     def toggle_plugin(self, name: str, enabled: bool) -> PluginRecord:
         rec = self.plugins.get(name)
@@ -374,7 +588,7 @@ class ExtensionManager:
             query: str = "",
             enabled: bool = True,
         ) -> str:
-            """Manage plugins & skills: action=list|search|install|toggle."""
+            """Manage plugins, marketplaces & skills: action=list|search|install|toggle|remove|marketplace_add|marketplace_list|marketplace_remove|marketplace_update."""
             act = (action or "list").strip().lower()
             try:
                 if act == "list":
@@ -382,13 +596,25 @@ class ExtensionManager:
                 if act == "search":
                     return json.dumps(search_skills_sh(query or name))
                 if act == "install":
-                    rec = mgr.install_plugin(github_url, name=name)
+                    rec = mgr.install_plugin(github_url or name, name="" if github_url else "")
                     if on_install is not None:
                         on_install(rec)
                     return json.dumps(rec.to_dict())
                 if act == "toggle":
                     return json.dumps(mgr.toggle_plugin(name, enabled).to_dict())
-                return "ERROR: action must be list|search|install|toggle"
+                if act == "remove":
+                    mgr.remove_plugin(name)
+                    return json.dumps({"removed": name})
+                if act == "marketplace_list":
+                    return json.dumps([m.to_dict() for m in mgr.marketplaces.values()])
+                if act == "marketplace_add":
+                    return json.dumps(mgr.add_marketplace(github_url or name, name=name if github_url else "").to_dict())
+                if act == "marketplace_remove":
+                    mgr.remove_marketplace(name)
+                    return json.dumps({"removed_marketplace": name})
+                if act == "marketplace_update":
+                    return json.dumps([m.to_dict() for m in mgr.update_marketplace(name)])
+                return "ERROR: unsupported action"
             except Exception as exc:
                 return f"ERROR: {exc}"
 

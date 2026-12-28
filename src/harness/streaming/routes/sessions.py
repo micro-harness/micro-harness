@@ -318,6 +318,12 @@ async def handle_session_routes(
         await server._send_json(writer, "200 OK", res)
         return True
 
+    if method == "POST" and path.endswith("/cancel"):
+        sid = unquote(path[len("/sessions/") : -len("/cancel")]).strip("/")
+        cancelled = server.runtime.cancel_session(sid)
+        await server._send_json(writer, "200 OK", {"session_id": sid, "cancelled": cancelled})
+        return True
+
     if method == "POST" and path.endswith("/steer"):
         sid = unquote(path[len("/sessions/") : -len("/steer")]).strip("/")
         payload = json.loads(body.decode("utf-8")) if body else {}

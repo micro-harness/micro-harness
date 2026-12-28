@@ -84,7 +84,8 @@ class PermissionPolicy:
 
     def is_within_writable_root(self, target: str | pathlib.Path) -> bool:
         try:
-            resolved = pathlib.Path(target).resolve()
+            p = pathlib.Path(target)
+            resolved = (p if p.is_absolute() else (self.workspace_root / p)).resolve()
         except OSError:
             return False
         if resolved.is_relative_to(self.workspace_root):

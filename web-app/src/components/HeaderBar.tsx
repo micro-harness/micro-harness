@@ -57,17 +57,10 @@ export function HeaderBar({
         </button>
         <div className="brand">
           <svg className="brand-logo" viewBox="0 0 512 512" fill="none" aria-hidden="true">
-            <defs>
-              <linearGradient id="mhLogoGrad" x1="96" y1="96" x2="416" y2="416" gradientUnits="userSpaceOnUse">
-                <stop offset="0%" stopColor="#38BDF8" />
-                <stop offset="50%" stopColor="#10B981" />
-                <stop offset="100%" stopColor="#22C55E" />
-              </linearGradient>
-            </defs>
-            <rect x="16" y="16" width="480" height="480" rx="108" fill="#11141A" stroke="#2D3748" strokeWidth="14" />
-            <path d="M166 172H346L166 340H346" stroke="url(#mhLogoGrad)" strokeWidth="42" strokeLinecap="round" strokeLinejoin="round" />
-            <circle cx="346" cy="172" r="18" fill="#F8FAFC" />
-            <circle cx="166" cy="340" r="18" fill="#22C55E" />
+            <rect x="16" y="16" width="480" height="480" rx="108" fill="#F8FAFC" stroke="#CBD5E1" strokeWidth="14" />
+            <path d="M166 172H346L166 340H346" stroke="#080A0D" strokeWidth="44" strokeLinecap="round" strokeLinejoin="round" />
+            <circle cx="346" cy="172" r="18" fill="#080A0D" />
+            <circle cx="166" cy="340" r="18" fill="#10B981" />
           </svg>
           <span>zero<span className="brand-dim">harness</span></span>
         </div>

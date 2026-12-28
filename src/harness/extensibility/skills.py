@@ -27,9 +27,20 @@ class SkillMeta:
     name: str
     description: str
     path: pathlib.Path
+    plugin: str = ""
+
+    @property
+    def slash_name(self) -> str:
+        return f"{self.plugin}:{self.name}" if self.plugin and ":" not in self.name else self.name
 
     def to_dict(self) -> dict[str, str]:
-        return {"name": self.name, "description": self.description, "path": str(self.path)}
+        return {
+            "name": self.name,
+            "slash_name": self.slash_name,
+            "plugin": self.plugin,
+            "description": self.description,
+            "path": str(self.path),
+        }
 
 
 def _parse_frontmatter(text: str, fallback_name: str) -> tuple[str, str]:
@@ -86,10 +97,17 @@ class SkillRegistry:
 
     def __init__(self, dirs: list[str | pathlib.Path] | None = None) -> None:
         self._skills: dict[str, SkillMeta] = {}
+        self._aliases: dict[str, str] = {}
         for d in dirs or ():
             self.scan(d)
 
-    def scan(self, directory: str | pathlib.Path) -> int:
+    def _register(self, meta: SkillMeta) -> None:
+        key = meta.slash_name
+        self._skills[key] = meta
+        self._aliases[key.lower()] = key
+        self._aliases.setdefault(meta.name.lower(), key)
+
+    def scan(self, directory: str | pathlib.Path, *, plugin: str = "") -> int:
         root = pathlib.Path(directory)
         if not root.is_dir():
             return 0
@@ -102,7 +120,8 @@ class SkillRegistry:
             seen_paths.add(res)
             meta = _extract_md_meta(skill_md, is_skill_md=True)
             if meta is not None:
-                self._skills[meta.name] = meta
+                meta.plugin = plugin
+                self._register(meta)
                 added += 1
         for md_file in sorted(root.rglob("*.md")):
             if md_file.name.lower() in _SKIP_MD_NAMES or md_file.name == "SKILL.md":
@@ -116,7 +135,8 @@ class SkillRegistry:
             seen_paths.add(res)
             meta = _extract_md_meta(md_file, is_skill_md=False)
             if meta is not None:
-                self._skills[meta.name] = meta
+                meta.plugin = plugin
+                self._register(meta)
                 added += 1
         return added
 
@@ -124,23 +144,29 @@ class SkillRegistry:
         return list(self._skills.values())
 
     def get(self, name: str) -> SkillMeta | None:
-        return self._skills.get(name)
+        clean = (name or "").strip().lstrip("/")
+        if clean in self._skills:
+            return self._skills[clean]
+        mapped = self._aliases.get(clean.lower())
+        return self._skills.get(mapped) if mapped else None
 
     def load_body(self, name: str) -> dict[str, Any]:
-        meta = self._skills.get(name)
+        meta = self.get(name)
         if meta is None:
             raise KeyError(f"Unknown skill: {name!r}")
-        text = meta.path.read_text(encoding="utf-8", errors="replace")
+        raw_text = meta.path.read_text(encoding="utf-8", errors="replace")
+        text = f"Base directory for this skill: {meta.path.parent}\n\n{raw_text}"
         return {
             "source": "skill",
-            "name": meta.name,
+            "name": meta.slash_name,
+            "plugin": meta.plugin,
             "description": meta.description,
             "path": str(meta.path),
             "form": "snapshot",
             "supersedes_earlier": False,
-            "sections": [{"name": f"skill:{meta.name}", "text": text}],
+            "sections": [{"name": f"skill:{meta.slash_name}", "text": text}],
             "text": text,
-            "framed_text": f"<system-reminder>\n## Skill: {meta.name}\n{text}\n</system-reminder>",
+            "framed_text": f"<system-reminder>\n## Skill: {meta.slash_name}\n{text}\n</system-reminder>",
         }
 
     async def activate_and_emit(
@@ -182,12 +208,12 @@ def format_available_skills(
         return ""
     lines = ["<available_skills>"]
     total = len(lines[0])
-    sorted_skills = sorted(skills, key=lambda x: x.name)
+    sorted_skills = sorted(skills, key=lambda x: x.slash_name)
     for idx, s in enumerate(sorted_skills):
         desc = re.sub(r"\s+", " ", (s.description or "").strip())
         if len(desc) > max_desc_len:
             desc = desc[: max_desc_len - 3].rstrip() + "..."
-        line = f"- {s.name}: {desc}" if desc else f"- {s.name}"
+        line = f"- {s.slash_name}: {desc}" if desc else f"- {s.slash_name}"
         if total + len(line) + 1 > max_total_chars and idx > 0:
             rem = len(sorted_skills) - idx
             lines.append(f"... (+{rem} more skills; call skill(name) to load)")

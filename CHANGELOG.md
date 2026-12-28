@@ -2,6 +2,40 @@
 
 All notable changes to **ZeroHarness** (`zeroharness`) by **TrixSec** are documented in this file.
 
+## [0.4.12] - 2026-12-29
+
+### Added
+- **Plugin Marketplaces & `/plugin:skill` Slash Invocation (`extensions.py`, `skills.py`, `commands.py`, `runtime.py`, `server.py`, `Composer.tsx`, `App.tsx`)**:
+  - Added `/plugin marketplace add|list|remove|update` and `<plugin>@<marketplace>` resolution in `install_plugin()`.
+  - Added `plugin:skill` namespacing in `SkillRegistry`, direct `/plugin:skill` expansion in `Runtime.run()`, dynamic skill entries in `GET /commands`, and Web UI `/` autocomplete.
+- **Black-Z Brand Icon Assets (`assets/zeroharness-mark.*`, `HeaderBar.tsx`, `README.md`)**:
+  - Updated the ZeroHarness Z monogram to black on a light squircle across SVGs, 512x512 PNG/JPG assets, README, and Web UI header.
+
+### Fixed
+- **Immediate Stop Cancellation for Running Tools (`BashTool/tool.py`, `react.py`, `runtime.py`, `sessions.py`, `App.tsx`)**:
+  - Switched `run_shell` to `asyncio.create_subprocess_exec` so Stop / Force Steer immediately kills active shell subprocesses instead of waiting for command timeouts.
+  - Cancelled `pre_exec_tasks` on `ctx.cancelled`, added bounded `1.5s` cancel waits on sequential tool batches, and added `POST /sessions/{sid}/cancel` wired to the Web UI Stop button.
+- **Prompt Action Bias & Relative Path Permissions (`prompts.py`, `permissions.py`, `delegation.py`)**:
+  - Updated `DEFAULT_SYSTEM_PROMPT` to inspect local facts directly with read-only/reversible tools without asking first and apply `feedback` preferences silently.
+  - Fixed `PermissionPolicy.is_within_writable_root()` to resolve relative paths against `workspace_root` instead of `os.getcwd()`.
+  - Updated `spawn_subagent` guidance so the parent does not redundantly call `wait_for_subagent` after automatic completion delivery.
+
+## [0.4.11] - 2026-12-28
+
+### Added
+- **Elevated Hairline Feed (`WorkingBlock.tsx`, `App.tsx`, `tokens.css`)**:
+  - Replaced fragmented step bubbles with a single 1px left hairline rail, grouped tool calls, separate chronological Thought rows, inline muted status notes, auto-folding for long-horizon runs, smooth spring accordions, and immediate pre-TTFT `Thinking...` feedback.
+- **Mission Dock TODO (`MissionDock.tsx`, `TodoTool/tool.py`, `runtime.py`, `sessions.py`)**:
+  - Floating task dock above the composer with live progress indicator, expandable Mission Plan sheet, persistent dismiss (`DELETE /sessions/{sid}/todos`), and SQLite hydration so `todo_read()` and the Web UI stay synced across restarts.
+- **Subagent Portal Dive (`SubagentPortal.tsx`, `delegation.py`, `server.py`, `api.ts`)**:
+  - Inline subagent pills that dive into a full-canvas subagent view hydrated from history and live SSE while the parent session continues running concurrently.
+- **File Viewer & Image Lightbox (`files.py`, `FileExplorerPanel.tsx`, `Composer.tsx`, `MessageItem.tsx`)**:
+  - Clickable file chips open files both inside and outside the workspace (read-only outside workspace), plus full-screen image lightbox previews before and after sending.
+
+### Fixed
+- **Long-Horizon History & Stability (`sessions.py`, `WorkingBlock.tsx`, `subproc.py`)**:
+  - Fixed React hook ordering crash mid-stream in `WorkingBlock`, raised `/sessions/{sid}/history` replay limit to `10000` events with payload slimming, preserved `write_file` paths on large payloads, and eliminated Windows console popups across subprocess and tool calls via `CREATE_NO_WINDOW`.
+
 ## [0.4.10] - 2026-12-28
 
 ### Fixed
