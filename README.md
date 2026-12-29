@@ -336,7 +336,7 @@ Software: Python `3.11+` (core has zero pip deps). Node.js `22+` optional for th
 
 ## Star History
 
-[![Star History Chart](https://api.star-history.com/svg?repos=micro-harness/micro-harness&type=Date)](https://star-history.com/#micro-harness/micro-harness&Date)
+[![Star History Chart](https://api.star-history.com/svg?repos=zeroharness-ai/zeroharness&type=Date)](https://star-history.com/#zeroharness-ai/zeroharness&Date)
 
 ---
 
