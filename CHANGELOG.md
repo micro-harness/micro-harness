@@ -2,6 +2,13 @@
 
 All notable changes to **ZeroHarness** (`zeroharness`) by **TrixSec** are documented in this file.
 
+## [0.4.15] - 2026-12-31
+
+### Changed
+- **Update-Aware TinyASR & Modularized Services (`services/tinyasr.py`, `perception/mirage.py`, `server.py`, `SettingsModal.tsx`)**:
+  - Separated TinyASR status and GitHub release update checks (`check_tinyasr_update()`) into `src/harness/services/tinyasr.py`, keeping `src/harness/perception/mirage.py` focused strictly on Mirage (`cactus` + `pillow`).
+  - Settings now shows the **Update** button for TinyASR only when a newer `tinyasr-v*` release is available, and clears/replaces the cached binary when updating.
+
 ## [0.4.14] - 2026-12-31
 
 ### Changed

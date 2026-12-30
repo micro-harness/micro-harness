@@ -409,9 +409,12 @@ class SSEServer:
                 from ..providers.catalog import resolve_context_window
                 from ..providers.transports import resolve_model_efforts
 
-                from ..perception.mirage import get_mirage_fallback_status
+                from ..perception.mirage import get_mirage_status
+                from ..services.tinyasr import check_tinyasr_update, is_tinyasr_installed
 
-                fb_status = get_mirage_fallback_status()
+                tiny_installed = is_tinyasr_installed()
+                fb_status = {**get_mirage_status(), "tinyasr": tiny_installed}
+                tiny_upd, tiny_latest = check_tinyasr_update() if tiny_installed else (False, "")
                 efforts_t, default_eff = resolve_model_efforts(model_spec)
                 await self._send_json(
                     writer,
@@ -426,6 +429,8 @@ class SSEServer:
                         "mirage_enabled": self.runtime.mirage.enabled,
                         "mirage_installed": bool(fb_status["cactus"]),
                         "fallback_status": fb_status,
+                        "tinyasr_update_available": tiny_upd,
+                        "tinyasr_latest_tag": tiny_latest,
                         "time_context": self.runtime._time_context is not None,
                         "genui_enabled": bool(self.runtime._enable_genui),
                         "recaps_enabled": bool(self.recaps_enabled),
@@ -467,9 +472,10 @@ class SSEServer:
                 from ..providers.catalog import resolve_context_window
                 from ..providers.transports import resolve_model_efforts
 
-                from ..perception.mirage import get_mirage_fallback_status
+                from ..perception.mirage import get_mirage_status
+                from ..services.tinyasr import is_tinyasr_installed
 
-                fb_status = get_mirage_fallback_status()
+                fb_status = {**get_mirage_status(), "tinyasr": is_tinyasr_installed()}
                 efforts_t, default_eff = resolve_model_efforts(model_spec)
                 await self._send_json(
                     writer,
@@ -494,7 +500,8 @@ class SSEServer:
 
             if method == "POST" and path == "/mirage/install":
                 import sys as _sys
-                from ..perception.mirage import get_mirage_fallback_status
+                from ..perception.mirage import get_mirage_status
+                from ..services.tinyasr import is_tinyasr_installed
 
                 proc = await asyncio.create_subprocess_exec(
                     _sys.executable,
@@ -510,7 +517,7 @@ class SSEServer:
                 out_b, _ = await proc.communicate()
                 ok_all = proc.returncode == 0
                 self.runtime.mirage.refresh_processor()
-                fb_status = get_mirage_fallback_status()
+                fb_status = {**get_mirage_status(), "tinyasr": is_tinyasr_installed()}
                 await self._send_json(
                     writer,
                     "200 OK" if ok_all else "500 Internal Server Error",
@@ -525,7 +532,19 @@ class SSEServer:
 
             if method == "POST" and path == "/tinyasr/install":
                 import sys as _sys
-                from ..perception.mirage import get_mirage_fallback_status
+                from ..perception.mirage import get_mirage_status
+                from ..services.tinyasr import check_tinyasr_update, is_tinyasr_installed
+
+                payload = json.loads(body.decode("utf-8")) if body else {}
+                is_update = bool(payload.get("update", False))
+                bin_dir = pathlib.Path.home() / ".cache" / "watch" / "tinyasr" / "bin"
+                if is_update and bin_dir.is_dir():
+                    for old_bin in bin_dir.iterdir():
+                        if old_bin.is_file():
+                            try:
+                                old_bin.unlink()
+                            except OSError:
+                                pass
 
                 watch_setup = pathlib.Path(__file__).resolve().parents[1] / "builtin_skills" / "watch" / "scripts" / "setup.py"
                 if not watch_setup.is_file():
@@ -544,7 +563,16 @@ class SSEServer:
                 out2_b, _ = await proc2.communicate()
                 out2_txt = out2_b.decode("utf-8", errors="replace")[-1500:]
                 ok_tiny = proc2.returncode == 0
-                fb_status = get_mirage_fallback_status()
+                tiny_installed = is_tinyasr_installed()
+                fb_status = {**get_mirage_status(), "tinyasr": tiny_installed}
+                tiny_upd, tiny_latest = check_tinyasr_update() if tiny_installed else (False, "")
+                if ok_tiny and tiny_latest:
+                    try:
+                        bin_dir.mkdir(parents=True, exist_ok=True)
+                        (bin_dir / ".release_tag").write_text(tiny_latest, encoding="utf-8")
+                        tiny_upd = False
+                    except OSError:
+                        pass
                 await self._send_json(
                     writer,
                     "200 OK" if ok_tiny else "500 Internal Server Error",
@@ -552,6 +580,8 @@ class SSEServer:
                         "ok": ok_tiny,
                         "tinyasr_installed": bool(fb_status.get("tinyasr")),
                         "fallback_status": fb_status,
+                        "tinyasr_update_available": tiny_upd,
+                        "tinyasr_latest_tag": tiny_latest,
                         "error": "" if ok_tiny else (out2_txt.strip().splitlines()[-1] if out2_txt.strip() else "tinyasr setup failed"),
                         "log": out2_txt,
                     },

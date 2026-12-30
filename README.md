@@ -4,9 +4,9 @@
   <img src="https://raw.githubusercontent.com/zeroharness-ai/zeroharness/main/assets/zeroharness-logo.svg" alt="ZeroHarness" width="540" />
 </p>
 
-# ZeroHarness v0.4.14 - Developer Preview
+# ZeroHarness v0.4.15 - Developer Preview
 
-> **WARNING - Developer Preview (Breaking Changes Possible):** `zeroharness` (`v0.4.14`) ships the **zero-dependency Python agent runtime**, **bundled local Web UI**, and **zero-dependency TypeScript TUI**. Public Python APIs, REST/SSE/WebSocket event schemas, SQLite storage layout, tool signatures, and CLI flags may evolve before `v1.0.0`.
+> **WARNING - Developer Preview (Breaking Changes Possible):** `zeroharness` (`v0.4.15`) ships the **zero-dependency Python agent runtime**, **bundled local Web UI**, and **zero-dependency TypeScript TUI**. Public Python APIs, REST/SSE/WebSocket event schemas, SQLite storage layout, tool signatures, and CLI flags may evolve before `v1.0.0`.
 
 Ultra-lightweight, zero-dependency Python agent runtime by **TrixSec** with grounded non-hallucinating `MEMORY.md`, cache-stable deferred `tool_search`, streaming read-only tool pre-execution, 4-pass fuzzy edits, blocking `ask_user` prompts, non-blocking swarm delegation with live steering, idle session recaps, per-model reasoning effort tiers, live WebSocket CDP browser, built-in workspace file explorer/editor, Mirage image perception, Intelligent UI, and SSE/REST streaming.
 

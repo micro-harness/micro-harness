@@ -13,6 +13,8 @@ export interface SettingsData {
   mirage_enabled: boolean;
   mirage_installed?: boolean;
   fallback_status?: Record<string, boolean>;
+  tinyasr_update_available?: boolean;
+  tinyasr_latest_tag?: string;
   time_context: boolean;
   genui_enabled?: boolean;
   recaps_enabled?: boolean;
@@ -426,8 +428,16 @@ export class HarnessApi {
   installMirage() {
     return this.post<{ ok: boolean; mirage_installed: boolean; fallback_status: Record<string, boolean>; log?: string }>('/mirage/install', {});
   }
-  installTinyAsr() {
-    return this.post<{ ok: boolean; tinyasr_installed: boolean; fallback_status: Record<string, boolean>; error?: string; log?: string }>('/tinyasr/install', {});
+  installTinyAsr(update = false) {
+    return this.post<{
+      ok: boolean;
+      tinyasr_installed: boolean;
+      fallback_status: Record<string, boolean>;
+      tinyasr_update_available?: boolean;
+      tinyasr_latest_tag?: string;
+      error?: string;
+      log?: string;
+    }>('/tinyasr/install', { update });
   }
   async requestRecap(sessionId: string, opts?: { force?: boolean; signal?: AbortSignal }) {
     const res = await fetch(`${this.baseUrl}/sessions/${encodeURIComponent(sessionId)}/recap`, {

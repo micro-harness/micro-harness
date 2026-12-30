@@ -1,6 +1,6 @@
 {
   "name": "@zeroharness/tui",
-  "version": "0.4.14",
+  "version": "0.4.15",
   "private": true,
   "type": "module",
   "description": "Zero-dependency TypeScript terminal UI for ZeroHarness SSE/REST backend.",

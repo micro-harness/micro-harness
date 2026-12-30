@@ -156,17 +156,30 @@ export function SettingsModal({
                   <div className="label">TinyASR (Offline STT) {settings.fallback_status?.tinyasr ? <span className="badge" style={{ marginLeft: 6, color: '#10b981' }}>Installed</span> : <span className="badge" style={{ marginLeft: 6, color: '#9ca3af' }}>Not installed</span>}</div>
                   <div className="desc">32 MiB local speech-to-text fallback for /watch when videos lack captions</div>
                 </div>
-                {!settings.fallback_status?.tinyasr && (
+                {(!settings.fallback_status?.tinyasr || settings.tinyasr_update_available) && (
                   <button
                     className="pill-btn accent"
                     disabled={installingTinyAsr}
                     onClick={async () => {
+                      const isUpdate = Boolean(settings.fallback_status?.tinyasr);
                       setInstallingTinyAsr(true);
                       try {
-                        const r = await api.installTinyAsr();
-                        setSettings((prev) => prev ? { ...prev, fallback_status: r.fallback_status } : prev);
+                        const r = await api.installTinyAsr(isUpdate);
+                        setSettings((prev) =>
+                          prev
+                            ? {
+                                ...prev,
+                                fallback_status: r.fallback_status,
+                                tinyasr_update_available: r.tinyasr_update_available,
+                                tinyasr_latest_tag: r.tinyasr_latest_tag,
+                              }
+                            : prev,
+                        );
                         await onSettingsChanged();
-                        onToast(r.ok ? 'TinyASR installed' : (r.error || 'TinyASR install failed'), r.ok ? 'ok' : 'err');
+                        onToast(
+                          r.ok ? (isUpdate ? 'TinyASR updated' : 'TinyASR installed') : (r.error || 'TinyASR setup failed'),
+                          r.ok ? 'ok' : 'err',
+                        );
                       } catch (e) {
                         onToast(String(e), 'err');
                       } finally {
@@ -174,7 +187,9 @@ export function SettingsModal({
                       }
                     }}
                   >
-                    {installingTinyAsr ? 'Installing...' : 'Install TinyASR'}
+                    {installingTinyAsr
+                      ? (settings.fallback_status?.tinyasr ? 'Updating...' : 'Installing...')
+                      : (settings.fallback_status?.tinyasr ? `Update${settings.tinyasr_latest_tag ? ` (${settings.tinyasr_latest_tag})` : ''}` : 'Install TinyASR')}
                   </button>
                 )}
               </div>
