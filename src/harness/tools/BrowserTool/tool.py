@@ -701,7 +701,9 @@ class _BrowserSession:
         if path.strip():
             out = (self.workspace_root / path).resolve()
         else:
-            out = self.workspace_root / ".micro_harness_data" / f"screenshot_{int(time.time())}.png"
+            from ...core.paths import project_data_dir
+
+            out = project_data_dir(self.workspace_root) / f"screenshot_{int(time.time())}.png"
         out.parent.mkdir(parents=True, exist_ok=True)
         out.write_bytes(raw)
         return f"Saved screenshot ({len(raw)} bytes) to {out}"

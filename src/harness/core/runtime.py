@@ -642,30 +642,20 @@ class Runtime:
 
     def get_skill_registry(self) -> Any:
         """Build or return the mtime-cached SkillRegistry across workspace, storage, and enabled plugins."""
+        from .paths import skill_search_dirs
         from .skills import SkillRegistry
 
         skill_entries: list[tuple[pathlib.Path, str]] = []
         builtin_skills = pathlib.Path(__file__).resolve().parent.parent / "builtin_skills"
         if builtin_skills.is_dir():
             skill_entries.append((builtin_skills, ""))
-        if self._workspace_root is not None:
-            for rel in (".mh/skills", ".claude/skills", ".agents/skills", "skills"):
-                cand = self._workspace_root / rel
-                if cand.is_dir():
-                    skill_entries.append((cand, ""))
-        if self._storage_path is not None:
-            ext_dir = self._storage_path / "extensions"
-            if ext_dir.is_dir():
-                skill_entries.append((ext_dir, ""))
         for plug in self.extensions.plugins.values():
             if plug.enabled and plug.path:
                 pp = pathlib.Path(plug.path)
                 if pp.is_dir():
                     skill_entries.append((pp, plug.name))
-        for home_rel in (".micro_harness/skills", ".agents/skills"):
-            home_skills = pathlib.Path.home() / home_rel
-            if home_skills.is_dir():
-                skill_entries.append((home_skills, ""))
+        for d in skill_search_dirs(workspace_root=self._workspace_root, storage_dir=self._storage_path):
+            skill_entries.append((d, ""))
 
         skill_dirs_key = tuple(
             (str(d), plug_name, d.stat().st_mtime_ns if d.exists() else 0)
@@ -1011,7 +1001,12 @@ class Runtime:
 
         await ctx.emit(
             "run.start",
-            {"prompt": "" if continue_run else prompt, "architecture": getattr(arch, "name", str(arch)), "continue": continue_run},
+            {
+                "prompt": "" if continue_run else prompt,
+                "architecture": getattr(arch, "name", str(arch)),
+                "continue": continue_run,
+                "model": str(agent.model or ""),
+            },
             durable=True,
         )
 
@@ -1084,6 +1079,11 @@ class Runtime:
 
         try:
             result = await arch.execute(ctx)
+            _ttft_ms = float(ctx.variables.get("_ttft_ms") or 0.0)
+            _decode_ms = float(ctx.variables.get("_decode_ms") or 0.0)
+            _llm_ms = float(ctx.variables.get("_llm_ms") or 0.0)
+            _eff_decode = _decode_ms if _decode_ms >= 20.0 else (_llm_ms if _llm_ms >= 20.0 else 0.0)
+            _tps = (result.usage.output_tokens / (_eff_decode / 1000.0)) if (_eff_decode > 0 and result.usage.output_tokens > 0) else 0.0
             await ctx.emit(
                 "run.end",
                 {
@@ -1091,6 +1091,10 @@ class Runtime:
                     "steps": result.steps,
                     "output": result.output,
                     "usage": result.usage.to_dict(),
+                    "ttft_ms": round(_ttft_ms, 1),
+                    "decode_ms": round(_eff_decode, 1),
+                    "llm_ms": round(_llm_ms, 1),
+                    "tok_per_sec": round(_tps, 1),
                 },
                 durable=True,
             )

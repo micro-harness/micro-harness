@@ -2,6 +2,15 @@
 
 All notable changes to **ZeroHarness** (`zeroharness`) by **TrixSec** are documented in this file.
 
+## [0.4.16] - 2026-12-31
+
+### Fixed
+- **Backend TTFT & Decode TPS (`react.py`, `runtime.py`, `App.tsx`)**: Replaced frontend wall-clock TTFT/TPS estimates (which included tool execution and setup time) with per-step `time.perf_counter()` LLM prefill TTFT and decode-only `tok/s` metrics.
+- **Session Model Persistence & Per-Session Drafts (`runtime.py`, `sessions.py`, `Composer.tsx`, `App.tsx`)**: Recorded active models in `run.start` and `GET /sessions/{id}/history` so resuming a session restores its model; scoped unsent composer text/images per session.
+- **Revert Out-of-Range Fix & Live HTML Preview (`App.tsx`, `FileExplorerPanel.tsx`, `MessageItem.tsx`)**: Replayed `session.reverted` on session resume, handled unsaved trailing turns in revert/retry, and added sandboxed live HTML preview in File Explorer (Preview + Split) and `html` code blocks.
+- **Streaming Provider Resilience (`transports.py`, `react.py`)**: Parsed `delta.reasoning` and SSE `"error"` payloads, surfaced explicit errors on empty/max-token responses, and auto-retried dropped `finish_reason=tool_calls` turns.
+- **Unified `.zeroharness` Paths & Slash Command Highlighting (`paths.py`, `Composer.tsx`, `MessageItem.tsx`)**: Consolidated all storage, skill, rules, settings, and `.zeroharness_data` paths into `src/harness/core/paths.py` and highlighted `/commands` in the composer and chat bubbles.
+
 ## [0.4.15] - 2026-12-31
 
 ### Changed

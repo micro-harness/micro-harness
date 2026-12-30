@@ -78,7 +78,9 @@ class AgentInstructionsPlugin:
 
         for d in dirs:
             candidates = [*(d / n for n in (*self.candidates, *self.local_candidates))]
-            rules_dir = d / ".claude" / "rules"
+            from ..core.paths import APP_DIR_NAME
+
+            rules_dir = d / APP_DIR_NAME / "rules"
             if rules_dir.is_dir():
                 candidates.extend(sorted(rules_dir.glob("*.md")))
             for path in candidates:

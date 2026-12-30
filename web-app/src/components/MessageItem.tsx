@@ -39,21 +39,39 @@ const OPENUI_LANGS = new Set(['openui', 'openui-lang', 'intelligent-ui', 'iui'])
 
 function CodeBlock({ lang, code }: { lang: string; code: string }) {
   const [copied, setCopied] = useState(false);
+  const [previewHtml, setPreviewHtml] = useState(false);
+  const isHtml = /^(html|htm)$/i.test((lang || '').trim());
   return (
     <div className="code-block cgpt-code-block">
       <div className="code-block-header">
         <span className="code-lang-label"><span className="code-glyph">&lt;/&gt;</span> {lang || 'Plain text'}</span>
-        <button
-          onClick={() => {
-            navigator.clipboard?.writeText(code).catch(() => {});
-            setCopied(true);
-            setTimeout(() => setCopied(false), 1200);
-          }}
-        >
-          {copied ? 'Copied' : 'Copy'}
-        </button>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+          {isHtml && (
+            <button onClick={() => setPreviewHtml((v) => !v)}>
+              {previewHtml ? 'Code' : 'Live Preview'}
+            </button>
+          )}
+          <button
+            onClick={() => {
+              navigator.clipboard?.writeText(code).catch(() => {});
+              setCopied(true);
+              setTimeout(() => setCopied(false), 1200);
+            }}
+          >
+            {copied ? 'Copied' : 'Copy'}
+          </button>
+        </div>
       </div>
-      <pre>{code}</pre>
+      {previewHtml && isHtml ? (
+        <iframe
+          title="HTML live preview"
+          className="code-html-preview"
+          sandbox="allow-scripts allow-forms allow-modals"
+          srcDoc={code}
+        />
+      ) : (
+        <pre>{code}</pre>
+      )}
     </div>
   );
 }
@@ -300,7 +318,20 @@ export function MessageItem({
             ))}
           </div>
         )}
-        {entry.text && <div className="msg-user">{entry.text}</div>}
+        {entry.text && (
+          <div className="msg-user">
+            {(() => {
+              const m = entry.text.match(/^(\/[A-Za-z0-9_.:-]+)([\s\S]*)$/);
+              if (!m) return entry.text;
+              return (
+                <>
+                  <span className="slash-cmd-pill">{m[1]}</span>
+                  {m[2]}
+                </>
+              );
+            })()}
+          </div>
+        )}
         <div className="msg-user-meta-row">
           {timeLabel && <span className="msg-timestamp">{timeLabel}</span>}
           <div className="msg-user-actions">

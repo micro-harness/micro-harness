@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import time
 
 from ..core.context import ExecutionContext, estimate_tokens
 from ..core.types import Message, Role, RunResult, RunStatus, ToolCall, ToolResult, Usage
@@ -266,6 +267,9 @@ class ReActArchitecture(Architecture):
             interrupted_by_steer = False
             finish_reason = ""
             max_retries = 2
+            step_llm_start = 0.0
+            step_first_token_at = 0.0
+            step_llm_end = 0.0
             for attempt in range(max_retries + 1):
                 try:
                     import inspect
@@ -275,6 +279,9 @@ class ReActArchitecture(Architecture):
                         stream_kwargs["reasoning_effort"] = str(ctx.variables.get("_thinking_depth") or "medium")
                     if "max_tokens" in stream_params:
                         stream_kwargs["max_tokens"] = 32000
+                    step_llm_start = time.perf_counter()
+                    step_first_token_at = 0.0
+                    step_llm_end = 0.0
                     stream_iter = ctx.model.stream(model_msgs, **stream_kwargs).__aiter__()
                     try:
                         while True:
@@ -315,12 +322,18 @@ class ReActArchitecture(Architecture):
                                 interrupted_by_steer = True
                                 break
                             if chunk.thinking:
+                                if not step_first_token_at:
+                                    step_first_token_at = time.perf_counter()
                                 think_parts.append(chunk.thinking)
                                 await ctx.emit("thinking.delta", {"step": ctx.steps, "delta": chunk.thinking})
                             if chunk.delta:
+                                if not step_first_token_at:
+                                    step_first_token_at = time.perf_counter()
                                 text_parts.append(chunk.delta)
                                 await ctx.emit("token.delta", {"step": ctx.steps, "delta": chunk.delta})
                             if chunk.tool_calls:
+                                if not step_first_token_at:
+                                    step_first_token_at = time.perf_counter()
                                 tool_calls.extend(chunk.tool_calls)
                                 # Streaming tool pre-execution: overlap concurrency-safe read-only tools with LLM streaming
                                 for _tc in chunk.tool_calls:
@@ -342,6 +355,7 @@ class ReActArchitecture(Architecture):
                             if getattr(chunk, "finish_reason", ""):
                                 finish_reason = str(chunk.finish_reason)
                     finally:
+                        step_llm_end = time.perf_counter()
                         aclose = getattr(stream_iter, "aclose", None)
                         if aclose is not None:
                             try:
@@ -417,6 +431,37 @@ class ReActArchitecture(Architecture):
                     step_usage.cached_tokens,
                 )
             ctx.usage.add(step_usage)
+            step_llm_ms = max(0.0, (step_llm_end - step_llm_start) * 1000.0) if step_llm_end > step_llm_start else 0.0
+            step_ttft_ms = (
+                max(0.0, (step_first_token_at - step_llm_start) * 1000.0)
+                if step_first_token_at > step_llm_start
+                else 0.0
+            )
+            step_decode_ms = (
+                max(0.0, (step_llm_end - step_first_token_at) * 1000.0)
+                if (step_first_token_at and step_llm_end > step_first_token_at)
+                else 0.0
+            )
+            effective_decode_ms = (
+                step_decode_ms if step_decode_ms >= 20.0 else (step_llm_ms if step_llm_ms >= 20.0 else 0.0)
+            )
+            step_tps = (
+                (step_usage.output_tokens / (effective_decode_ms / 1000.0))
+                if (effective_decode_ms > 0 and step_usage.output_tokens > 0)
+                else 0.0
+            )
+            if step_ttft_ms > 0 and not ctx.variables.get("_ttft_ms"):
+                ctx.variables["_ttft_ms"] = step_ttft_ms
+            if effective_decode_ms > 0 and step_usage.output_tokens > 0:
+                ctx.variables["_decode_ms"] = float(ctx.variables.get("_decode_ms") or 0.0) + effective_decode_ms
+            if step_llm_ms > 0:
+                ctx.variables["_llm_ms"] = float(ctx.variables.get("_llm_ms") or 0.0) + step_llm_ms
+            step_perf = {
+                "ttft_ms": round(step_ttft_ms, 1),
+                "decode_ms": round(effective_decode_ms, 1),
+                "llm_ms": round(step_llm_ms, 1),
+                "tok_per_sec": round(step_tps, 1),
+            }
             content = "".join(text_parts)
             if interrupted_by_steer:
                 for _t in pre_exec_tasks.values():
@@ -432,7 +477,7 @@ class ReActArchitecture(Architecture):
                     ctx.add_message(assistant_msg)
                     if ctx.memory is not None:
                         ctx.memory.append_session_message(assistant_msg)
-                await ctx.emit("step.end", {"step": ctx.steps, "usage": step_usage.to_dict(), "interrupted": True}, durable=True)
+                await ctx.emit("step.end", {"step": ctx.steps, "usage": step_usage.to_dict(), "interrupted": True, **step_perf}, durable=True)
                 continue
             last_output = content
 
@@ -449,7 +494,7 @@ class ReActArchitecture(Architecture):
 
             if thinking_text.strip():
                 await ctx.emit("thinking.complete", {"step": ctx.steps, "text": thinking_text}, durable=True)
-            await ctx.emit("step.end", {"step": ctx.steps, "usage": step_usage.to_dict()}, durable=True)
+            await ctx.emit("step.end", {"step": ctx.steps, "usage": step_usage.to_dict(), **step_perf}, durable=True)
 
             if not tool_calls:
                 if ctx.steer_queue_getter is not None:
@@ -497,6 +542,39 @@ class ReActArchitecture(Architecture):
                         )
                     )
                     continue
+                if (
+                    finish_reason == "tool_calls"
+                    and not tool_calls
+                    and not content.strip()
+                    and not ctx.variables.get("_empty_tc_retried")
+                    and ctx.steps < ctx.budget.max_steps
+                ):
+                    ctx.variables["_empty_tc_retried"] = True
+                    ctx.add_message(
+                        Message(
+                            role=Role.USER,
+                            content=(
+                                "<system-reminder>\n"
+                                "Your previous tool call was dropped or malformed by the provider (`finish_reason=tool_calls` with no parsed tool calls). "
+                                "Retry the tool call now; if you were writing a very large file in one call, keep the call smaller or split it.\n"
+                                "</system-reminder>"
+                            ),
+                        )
+                    )
+                    continue
+                if not content.strip() and not ctx.cancelled:
+                    if finish_reason in ("length", "max_tokens"):
+                        raise RuntimeError(
+                            "Model reached max output tokens (32000) while thinking without producing a final response. "
+                            "Lower thinking effort or shorten context and retry."
+                        )
+                    if not thinking_text.strip():
+                        raise RuntimeError(
+                            "Provider returned an empty response (0 output tokens). Check provider status or try another model."
+                        )
+                    raise RuntimeError(
+                        f"Model finished thinking without producing a final response (finish_reason={finish_reason or 'unknown'})."
+                    )
                 return RunResult(
                     run_id=ctx.run_id,
                     agent_id=ctx.agent_id,

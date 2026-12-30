@@ -18,6 +18,7 @@ const NAV_TABS: Array<{ id: Exclude<ModalView, null | 'provider_config'>; label:
 export function SettingsModal({
   view,
   api,
+  sessionId,
   onNavigate,
   onOpenProvidersPage,
   onSettingsChanged,
@@ -25,6 +26,7 @@ export function SettingsModal({
 }: {
   view: ModalView;
   api: HarnessApi;
+  sessionId?: string;
   onNavigate: (v: ModalView) => void;
   onOpenProvidersPage?: () => void;
   onSettingsChanged: () => Promise<void>;
@@ -348,7 +350,7 @@ export function SettingsModal({
                   key={m.model}
                   className={`setting-row setting-row-btn${m.active ? ' active' : ''}`}
                   onClick={async () => {
-                    await api.updateSettings({ model: m.model });
+                    await api.updateSettings({ model: m.model, session_id: sessionId });
                     await onSettingsChanged();
                     onToast(`Switched to ${m.model_id}`, 'ok');
                     onNavigate(null);

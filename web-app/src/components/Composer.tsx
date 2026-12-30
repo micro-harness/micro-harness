@@ -73,7 +73,10 @@ async function filesToImages(files: File[]): Promise<ImagePayload[]> {
   return added;
 }
 
+const sessionDrafts = new Map<string, { text: string; images: ImagePayload[] }>();
+
 export function Composer({
+  sessionId,
   mode,
   modelLabel,
   thinkingDepth,
@@ -101,6 +104,7 @@ export function Composer({
   onPreviewImage,
   commands = [],
 }: {
+  sessionId: string;
   mode: string;
   modelLabel: string;
   thinkingDepth: string;
@@ -128,11 +132,44 @@ export function Composer({
   onPreviewImage?: (img: ImagePayload) => void;
   commands?: Array<{ cmd: string; desc: string; kind?: string; plugin?: string }>;
 }) {
-  const [text, setText] = useState('');
-  const [images, setImages] = useState<ImagePayload[]>([]);
+  const [text, setText] = useState(() => sessionDrafts.get(sessionId)?.text ?? '');
+  const [images, setImages] = useState<ImagePayload[]>(() => sessionDrafts.get(sessionId)?.images ?? []);
   const [slashIdx, setSlashIdx] = useState(0);
   const [dragging, setDragging] = useState(false);
   const [elapsedSec, setElapsedSec] = useState(0);
+  const prevSessionIdRef = useRef(sessionId);
+  const textRef = useRef(text);
+  const imagesRef = useRef(images);
+  textRef.current = text;
+  imagesRef.current = images;
+
+  useEffect(() => {
+    const prevSid = prevSessionIdRef.current;
+    if (prevSid !== sessionId) {
+      if (textRef.current || imagesRef.current.length > 0) {
+        sessionDrafts.set(prevSid, { text: textRef.current, images: imagesRef.current });
+      } else {
+        sessionDrafts.delete(prevSid);
+      }
+      const nextDraft = sessionDrafts.get(sessionId);
+      setText(nextDraft?.text ?? '');
+      setImages(nextDraft?.images ?? []);
+      setSlashIdx(0);
+      setOpenMenu(null);
+      prevSessionIdRef.current = sessionId;
+    }
+  }, [sessionId]);
+
+  useEffect(() => {
+    return () => {
+      const sid = prevSessionIdRef.current;
+      if (textRef.current || imagesRef.current.length > 0) {
+        sessionDrafts.set(sid, { text: textRef.current, images: imagesRef.current });
+      } else {
+        sessionDrafts.delete(sid);
+      }
+    };
+  }, []);
 
   useEffect(() => {
     if (!streaming) {
@@ -150,12 +187,14 @@ export function Composer({
   const fileRef = useRef<HTMLInputElement>(null);
   const wrapRef = useRef<HTMLDivElement>(null);
   const taRef = useRef<HTMLTextAreaElement>(null);
+  const backdropRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
     const ta = taRef.current;
     if (!ta) return;
     ta.style.height = 'auto';
     ta.style.height = `${Math.min(180, Math.max(44, ta.scrollHeight))}px`;
+    if (backdropRef.current) backdropRef.current.scrollTop = ta.scrollTop;
   }, [text]);
 
   useEffect(() => {
@@ -219,9 +258,15 @@ export function Composer({
     onSlash(item.cmd);
   };
 
+  const hasSelectedModel = Boolean(modelLabel && modelLabel.trim() && modelLabel.trim() !== 'none');
+
   const submit = () => {
     const trimmed = text.trim();
     if (!trimmed && !images.length) return;
+    if (!hasSelectedModel && !trimmed.startsWith('/')) {
+      onOpenModels();
+      return;
+    }
     if (trimmed.startsWith('/')) {
       if (slashMatches.length) {
         const picked = slashMatches[Math.min(slashIdx, slashMatches.length - 1)];
@@ -234,6 +279,7 @@ export function Composer({
           // If user typed exact skill command without args and pressed Enter, run it directly as a prompt.
           if (trimmed.toLowerCase() === picked.cmd.toLowerCase()) {
             const imgs = images;
+            sessionDrafts.delete(sessionId);
             setImages([]);
             setText('');
             setSlashIdx(0);
@@ -258,6 +304,7 @@ export function Composer({
       }
     }
     const imgs = images;
+    sessionDrafts.delete(sessionId);
     setImages([]);
     setText('');
     setSlashIdx(0);
@@ -269,6 +316,9 @@ export function Composer({
   const availableThinking = THINKING_OPTIONS.filter((opt) => allowedEfforts.has(opt.id));
   const hasConfigurableThinking = availableThinking.length > 1 || (availableThinking.length === 1 && availableThinking[0].id !== 'off');
   const activeThinkingOpt = availableThinking.find((o) => o.id === thinkingDepth) ?? availableThinking[0] ?? THINKING_OPTIONS[THINKING_OPTIONS.length - 1];
+
+  const slashMatch = text.startsWith('/') ? text.match(/^(\/[A-Za-z0-9_.:-]+)([\s\S]*)$/) : null;
+  const isKnownSlash = slashMatch ? mergedCmds.some((c) => c.cmd.toLowerCase() === slashMatch[1].toLowerCase()) : false;
 
   return (
     <div ref={wrapRef} className="composer-wrap">
@@ -348,12 +398,29 @@ export function Composer({
             ))}
           </div>
         )}
-        <textarea
-          ref={taRef}
-          className="composer-input"
-          value={text}
-          placeholder={streaming ? 'Agent is working… type to steer or press Stop' : 'Ask anything...  (/ for commands · paste or drop images)'}
-          onChange={(e) => { setText(e.target.value); setSlashIdx(0); }}
+        <div className="composer-input-wrap">
+          {slashMatch && (
+            <div ref={backdropRef} className="composer-backdrop" aria-hidden="true">
+              <span className={`composer-slash-token${isKnownSlash ? ' matched' : ''}`}>{slashMatch[1]}</span>
+              {slashMatch[2]}
+              {text.endsWith('\n') ? '\u200b' : ''}
+            </div>
+          )}
+          <textarea
+            ref={taRef}
+            className={`composer-input${slashMatch ? ' has-slash-highlight' : ''}`}
+            value={text}
+            placeholder={
+              streaming
+                ? 'Agent is working… type to steer or press Stop'
+                : !hasSelectedModel
+                  ? 'Select a model first before sending a message...'
+                  : 'Ask anything...  (/ for commands · paste or drop images)'
+            }
+            onScroll={(e) => {
+              if (backdropRef.current) backdropRef.current.scrollTop = e.currentTarget.scrollTop;
+            }}
+            onChange={(e) => { setText(e.target.value); setSlashIdx(0); }}
           onPaste={async (e) => {
             const files = Array.from(e.clipboardData?.files || []).filter((f) => f.type.startsWith('image/'));
             if (!files.length) return;
@@ -372,7 +439,8 @@ export function Composer({
               submit();
             }
           }}
-        />
+          />
+        </div>
         <div className="composer-meta">
           <div className="pills">
             <div className="menu-anchor">
@@ -395,7 +463,13 @@ export function Composer({
               )}
             </div>
 
-            <button className="pill-btn" onClick={onOpenModels}>{modelLabel || 'model'}</button>
+            <button
+              className={`pill-btn${!hasSelectedModel ? ' accent' : ''}`}
+              title="Switch provider / model"
+              onClick={onOpenModels}
+            >
+              {hasSelectedModel ? `${modelLabel} ▾` : 'Select a model ▾'}
+            </button>
 
             <div className="menu-anchor">
               {hasConfigurableThinking ? (
@@ -487,7 +561,14 @@ export function Composer({
                 <svg width="12" height="12" viewBox="0 0 24 24" fill="currentColor"><rect x="6" y="6" width="12" height="12" rx="2" /></svg>
               </button>
             ) : (
-              <button className="send-circle" title="Send" aria-label="Send" onClick={submit}>
+              <button
+                className="send-circle"
+                disabled={!hasSelectedModel}
+                style={!hasSelectedModel ? { opacity: 0.4, cursor: 'not-allowed' } : undefined}
+                title={hasSelectedModel ? 'Send' : 'Select a model first'}
+                aria-label="Send"
+                onClick={submit}
+              >
                 <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round">
                   <line x1="12" y1="19" x2="12" y2="5" />
                   <polyline points="5 12 12 5 19 12" />

@@ -110,12 +110,14 @@ class SSEServer:
         return self._custom_store
 
     def _resolve_env_path(self) -> pathlib.Path:
+        from ..core.paths import default_env_path
+
         storage = getattr(self.runtime, "_storage_path", None)
-        if storage is not None:
-            return pathlib.Path(storage) / ".env"
-        return pathlib.Path.home() / ".zeroharness" / ".env"
+        return default_env_path(pathlib.Path(storage) if storage is not None else None)
 
     def _persist_settings(self) -> None:
+        from ..core.paths import ui_settings_path
+
         storage = getattr(self.runtime, "_storage_path", None)
         if storage is None:
             return
@@ -128,9 +130,10 @@ class SSEServer:
                 "time_context": self.runtime._time_context is not None,
                 "genui_enabled": bool(self.runtime._enable_genui),
                 "recaps_enabled": bool(self.recaps_enabled),
+                "permission_mode": str(self.runtime._default_permission_mode),
                 "workspace_root": str(self.runtime._workspace_root),
             }
-            (storage / "ui_settings.json").write_text(json.dumps(data, indent=2), encoding="utf-8")
+            ui_settings_path(storage).write_text(json.dumps(data, indent=2), encoding="utf-8")
         except OSError:
             pass
 
@@ -448,6 +451,13 @@ class SSEServer:
                     self.runtime.set_genui_enabled(bool(payload["genui_enabled"]))
                 if "recaps_enabled" in payload:
                     self.recaps_enabled = bool(payload["recaps_enabled"])
+                if "permission_mode" in payload and payload["permission_mode"]:
+                    from ..security.permissions import PermissionMode
+
+                    try:
+                        self.runtime._default_permission_mode = PermissionMode(str(payload["permission_mode"]).strip())
+                    except ValueError:
+                        pass
                 if "time_context" in payload:
                     want_tc = bool(payload["time_context"])
                     if want_tc and self.runtime._time_context is None:
@@ -494,6 +504,7 @@ class SSEServer:
                         "time_context": self.runtime._time_context is not None,
                         "genui_enabled": bool(self.runtime._enable_genui),
                         "recaps_enabled": bool(self.recaps_enabled),
+                        "permission_mode": str(self.runtime._default_permission_mode),
                     },
                 )
                 return
@@ -1110,6 +1121,14 @@ class SSEServer:
                 agent = agent or self.default_agent
                 if agent is None:
                     await self._send_json(writer, "400 Bad Request", {"error": "No agent attached"})
+                    return
+                effective_model = self.runtime.get_active_model_override(session_id) or str(agent.model or "")
+                if not effective_model.strip() or effective_model.strip() == "none":
+                    await self._send_json(
+                        writer,
+                        "400 Bad Request",
+                        {"error": "No model selected. Select a model first before sending a message."},
+                    )
                     return
 
                 parsed_images: list[Any] = []

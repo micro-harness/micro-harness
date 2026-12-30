@@ -298,6 +298,13 @@ def _parse_openai_sse_line(line: str, tc_buf: dict[int, dict[str, Any]]) -> Mode
     if not raw or raw == "[DONE]":
         return None
     obj = json.loads(raw)
+    err_obj = obj.get("error")
+    if err_obj:
+        if isinstance(err_obj, dict):
+            emsg = str(err_obj.get("message") or err_obj.get("code") or err_obj)
+        else:
+            emsg = str(err_obj)
+        raise RuntimeError(f"Provider stream error: {emsg}")
     usage_obj = obj.get("usage")
     usage = None
     if isinstance(usage_obj, dict):
@@ -314,7 +321,7 @@ def _parse_openai_sse_line(line: str, tc_buf: dict[int, dict[str, Any]]) -> Mode
     ch = choices[0]
     delta = ch.get("delta") or {}
     text = delta.get("content") or ""
-    thinking = delta.get("reasoning_content") or ""
+    thinking = delta.get("reasoning_content") or delta.get("reasoning") or ""
     for tc in delta.get("tool_calls") or []:
         idx = int(tc.get("index", 0))
         slot = tc_buf.setdefault(idx, {"id": tc.get("id") or f"tc_{idx}", "name": "", "args": ""})
@@ -580,6 +587,37 @@ def default_effort_for_model(model_spec: str) -> str:
     return resolve_model_efforts(model_spec)[1]
 
 
+def _format_provider_http_error(provider_id: str, model_id: str, exc: urllib.error.HTTPError) -> str:
+    """Format an upstream provider HTTP error so it clearly attributes provider + model."""
+    pid = provider_id or "provider"
+    mid = model_id or "unknown-model"
+    code = int(getattr(exc, "code", 0) or 0)
+    reason = str(getattr(exc, "reason", "") or "").strip()
+    if code == 404:
+        return (
+            f"Upstream provider error from {pid} ({mid}): HTTP 404 Not Found. "
+            "This model endpoint may be unavailable or deprecated upstream; switch models in the selector."
+        )
+    if code in (401, 403):
+        return (
+            f"Authentication error from {pid} ({mid}): HTTP {code}. "
+            "Check your API key or reconnect this provider."
+        )
+    if code == 429:
+        return (
+            f"Rate limit reached on {pid} ({mid}): HTTP 429. "
+            "Wait a moment or switch to another model."
+        )
+    if code in (500, 502, 503, 504, 529):
+        detail = f": {reason}" if reason else ""
+        return (
+            f"Upstream {pid} service error (HTTP {code}) for {mid}{detail}. "
+            "This is a provider-side issue; retry or switch models."
+        )
+    detail = f": {reason}" if reason else ""
+    return f"Upstream provider error from {pid} ({mid}): HTTP {code}{detail}"
+
+
 class OpenAICompatTransport(_BaseTransport):
     """Shared incremental SSE transport covering ~200+ OpenAI-compatible providers."""
 
@@ -692,7 +730,7 @@ class OpenAICompatTransport(_BaseTransport):
                     if chunk is not None:
                         yield chunk
             else:
-                raise
+                raise RuntimeError(_format_provider_http_error(self.profile.id, self.model_id, exc)) from exc
 
 
 class AnthropicMessagesTransport(_BaseTransport):

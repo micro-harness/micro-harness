@@ -90,7 +90,7 @@ def test_hooks_pre_and_post_tool_use() -> None:
 
 def test_instructions_claude_rules_and_git_status_and_presets(tmp_path: pathlib.Path) -> None:
     (tmp_path / ".git").mkdir()
-    rules = tmp_path / ".claude" / "rules"
+    rules = tmp_path / ".zeroharness" / "rules"
     rules.mkdir(parents=True)
     (rules / "style.md").write_text("Prefer flat markdown.", encoding="utf-8")
 
@@ -187,7 +187,7 @@ def test_settings_json_rules_and_slash_commands(tmp_path: pathlib.Path) -> None:
     from harness.core.commands import COMMAND_CATALOG, execute_slash_command
     from harness.core.settings import SettingsManager
 
-    mh_dir = tmp_path / ".mh"
+    mh_dir = tmp_path / ".zeroharness"
     mh_dir.mkdir(parents=True)
     (mh_dir / "settings.json").write_text(
         json.dumps({"permissions": {"deny": ["Bash(rm -rf *)", "Read(.env*)"]}, "outputStyle": "concise"}),

@@ -75,17 +75,13 @@ class SettingsManager:
         self.reload()
 
     def _candidate_files(self) -> list[pathlib.Path]:
-        files: list[pathlib.Path] = []
-        home = pathlib.Path.home()
-        files.append(home / ".claude" / "settings.json")
-        files.append(home / ".micro_harness" / "settings.json")
+        from .paths import SETTINGS_FILE_NAME, settings_search_files
+
+        files = settings_search_files(self.workspace_root)
         if self.storage_dir is not None:
-            files.append(self.storage_dir / "settings.json")
-        if self.workspace_root is not None:
-            ws = self.workspace_root.resolve()
-            files.append(ws / ".claude" / "settings.json")
-            files.append(ws / ".claude" / "settings.local.json")
-            files.append(ws / ".mh" / "settings.json")
+            cand = self.storage_dir / SETTINGS_FILE_NAME
+            if cand not in files:
+                files.append(cand)
         return files
 
     def reload(self) -> dict[str, Any]:
@@ -125,11 +121,13 @@ class SettingsManager:
         return merged
 
     def _project_settings_path(self) -> pathlib.Path:
+        from .paths import APP_DIR_NAME, SETTINGS_FILE_NAME, default_storage_dir
+
         if self.workspace_root is not None:
-            return self.workspace_root.resolve() / ".mh" / "settings.json"
+            return self.workspace_root.resolve() / APP_DIR_NAME / SETTINGS_FILE_NAME
         if self.storage_dir is not None:
-            return self.storage_dir.resolve() / "settings.json"
-        return pathlib.Path.home() / ".micro_harness" / "settings.json"
+            return self.storage_dir.resolve() / SETTINGS_FILE_NAME
+        return default_storage_dir() / SETTINGS_FILE_NAME
 
     def save_project_patch(self, patch: dict[str, Any]) -> pathlib.Path:
         target = self._project_settings_path()

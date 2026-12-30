@@ -194,7 +194,7 @@ async def test_tier2_magic_docs_output_styles_session_search_and_commands(tmp_pa
     assert "New text" in doc.read_text(encoding="utf-8")
 
     # 2. Custom Output Styles
-    style_dir = tmp_path / ".micro_harness" / "output-styles"
+    style_dir = tmp_path / ".zeroharness" / "output-styles"
     style_dir.mkdir(parents=True)
     (style_dir / "pirate.md").write_text("---\nname: pirate\ndescription: Speak like a pirate\n---\nAlways say Ahoy.\n", encoding="utf-8")
     styles = load_output_styles(tmp_path)

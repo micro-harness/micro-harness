@@ -68,13 +68,11 @@ def _parse_style_markdown(raw: str, fallback_name: str, source: str) -> OutputSt
 
 
 def load_output_styles(workspace_root: pathlib.Path | None = None) -> dict[str, OutputStyleConfig]:
-    """Load built-in styles merged with `~/.micro_harness/output-styles/*.md` and `<workspace>/.micro_harness/output-styles/*.md`."""
+    """Load built-in styles merged with user and project output-styles/*.md."""
+    from ..core.paths import output_style_dirs
+
     styles: dict[str, OutputStyleConfig] = dict(BUILTIN_OUTPUT_STYLES)
-    candidates: list[tuple[pathlib.Path, str]] = [
-        (pathlib.Path.home() / ".micro_harness" / "output-styles", "user"),
-    ]
-    if workspace_root is not None:
-        candidates.append((pathlib.Path(workspace_root) / ".micro_harness" / "output-styles", "project"))
+    candidates = output_style_dirs(workspace_root)
 
     for directory, source in candidates:
         if not directory.is_dir():

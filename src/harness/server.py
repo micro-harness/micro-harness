@@ -31,15 +31,17 @@ from .streaming.routes.static import resolve_web_dist_dir
 from .streaming.server import SSEServer
 
 
+from .core.paths import default_env_path, default_storage_dir
+
+
 def _default_storage_dir() -> str:
-    return str(pathlib.Path.home() / ".zeroharness")
+    return str(default_storage_dir())
 
 
 def _load_local_env() -> None:
     candidates = (
         pathlib.Path.cwd() / ".env",
-        pathlib.Path.home() / ".zeroharness" / ".env",
-        pathlib.Path.home() / ".micro-harness" / ".env",
+        default_env_path(),
         pathlib.Path(__file__).resolve().parents[2] / ".env",
     )
     for candidate in candidates:
@@ -172,7 +174,7 @@ async def _serve(args: argparse.Namespace) -> int:
         except Exception:
             saved = {}
 
-    chosen_model = args.model or str(saved.get("model") or "") or _auto_select_default_model(pathlib.Path(args.storage))
+    chosen_model = args.model or str(saved.get("model") or "")
     chosen_workspace = args.workspace or (
         str(saved["workspace_root"])
         if saved.get("workspace_root") and pathlib.Path(str(saved["workspace_root"])).is_dir()
@@ -182,11 +184,12 @@ async def _serve(args: argparse.Namespace) -> int:
     mirage_enabled = bool(args.mirage or saved.get("mirage_enabled", False))
     time_context = bool(saved.get("time_context", False))
     recaps_enabled = bool(saved.get("recaps_enabled", True))
+    chosen_permission = str(saved.get("permission_mode") or "").strip() or args.permission
 
     rt = Runtime(
         storage=args.storage,
         workspace_root=chosen_workspace,
-        permission_mode=args.permission,
+        permission_mode=chosen_permission,
         time_context=time_context,
         agent_instructions=True,
         enable_todo=True,

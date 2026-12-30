@@ -15,6 +15,8 @@ import os
 import pathlib
 import re
 
+from ..core.paths import IGNORED_DATA_DIRS
+
 _SKIP_DIRS = {
     ".git",
     "__pycache__",
@@ -25,8 +27,7 @@ _SKIP_DIRS = {
     "dist",
     "build",
     "jobs",
-    ".micro_harness_data",
-    ".zeroharness_data",
+    *IGNORED_DATA_DIRS,
 }
 _TEXT_EXTS = {
     ".py", ".ts", ".tsx", ".js", ".jsx", ".json", ".yaml", ".yml",

@@ -61,11 +61,9 @@ def resolve_credential(
         if val:
             return val
 
-    home_candidates = (
-        (user_home,)
-        if user_home is not None
-        else (pathlib.Path.home() / ".zeroharness", pathlib.Path.home() / ".micro-harness")
-    )
+    from .paths import default_storage_dir
+
+    home_candidates = (user_home,) if user_home is not None else (default_storage_dir(),)
     for home_dir in home_candidates:
         user_env = _read_dotenv(home_dir / ".env")
         for name in names:

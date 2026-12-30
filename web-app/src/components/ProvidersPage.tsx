@@ -213,7 +213,8 @@ export function ProvidersPage({
       const res = await api.applyProviderEnv(stagedEnv);
       setStagedEnv({});
       await loadDashboard();
-      onToast(`Saved ${res.applied_keys.length} key(s) to .env`, 'ok');
+      onToast(`Saved ${res.applied_keys.length} key(s). Now select a model to start.`, 'ok');
+      setSection('models');
     } catch (err) {
       onToast(String(err), 'err');
     } finally {
@@ -240,7 +241,8 @@ export function ProvidersPage({
       setCustomKey('');
       setCustomModels('');
       await loadDashboard();
-      onToast('Custom provider saved', 'ok');
+      onToast('Custom provider saved. Now select a model to start.', 'ok');
+      setSection('models');
     } catch (err) {
       onToast(String(err), 'err');
     }

@@ -260,11 +260,20 @@ async def handle_session_routes(
         pol = server.runtime.get_permission_policy(sid).to_dict()
         active_run_id = server.runtime._active_session_runs.get(sid)
         last_seq = server.runtime.event_bus.last_seq
+        session_model = server.runtime.get_active_model_override(sid) or ""
+        if not session_model:
+            for ev in reversed(events):
+                etype = ev.get("type")
+                d = ev.get("data") or {}
+                if etype in ("model.selection", "run.start") and d.get("model"):
+                    session_model = str(d["model"])
+                    break
         await server._send_json(
             writer,
             "200 OK",
             {
                 "session_id": sid,
+                "model": session_model,
                 "permission": pol,
                 "messages": msgs,
                 "events": events,

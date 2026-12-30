@@ -49,7 +49,9 @@ def _resolve_scope_dir(
     workspace_root: pathlib.Path | None,
 ) -> pathlib.Path:
     if (scope or "").strip().lower() == "workspace" and workspace_root is not None:
-        return workspace_root.resolve() / ".mh"
+        from ...core.paths import APP_DIR_NAME
+
+        return workspace_root.resolve() / APP_DIR_NAME
     return storage_dir.resolve() / "memory"
 
 
@@ -119,7 +121,9 @@ def load_auto_memory_context(
         if g_raw:
             sections.append(f"### Global Memory ({_format_age(g_path)})\n{g_raw}")
     if workspace_root is not None:
-        w_path = workspace_root.resolve() / ".mh" / "MEMORY.md"
+        from ...core.paths import APP_DIR_NAME
+
+        w_path = workspace_root.resolve() / APP_DIR_NAME / "MEMORY.md"
         w_raw = truncate_entrypoint_content(_read_if_exists(w_path))
         if w_raw:
             sections.append(f"### Workspace Memory ({_format_age(w_path)})\n{w_raw}")
@@ -146,7 +150,9 @@ def make_memory_tools(
 ) -> tuple[ToolSpec, ...]:
     """Expose typed `memory_read`, `memory_write`, and `memory_search`."""
     if storage_dir is None:
-        base_storage = pathlib.Path(".micro_harness_data")
+        from ...core.paths import project_data_dir
+
+        base_storage = project_data_dir()
     elif hasattr(storage_dir, "db_path"):
         base_storage = pathlib.Path(storage_dir.db_path).parent
     else:

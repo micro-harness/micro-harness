@@ -42,7 +42,7 @@ COMMAND_CATALOG: tuple[dict[str, str], ...] = (
     {"cmd": "/skills", "desc": "List loaded skills and their sources"},
     {"cmd": "/plugin", "desc": "Manage plugins & marketplaces (marketplace add | install | list | remove | enable | disable)"},
     {"cmd": "/agents", "desc": "List built-in subagent presets and active subagents"},
-    {"cmd": "/output-style", "desc": "View or set output style (built-in or .micro_harness/output-styles/*.md)"},
+    {"cmd": "/output-style", "desc": "View or set output style (built-in or .zeroharness/output-styles/*.md)"},
     {"cmd": "/stats", "desc": "Show session statistics (turns, tokens, cache hit rate, tools)"},
     {"cmd": "/files", "desc": "List files read, written, or edited in this session"},
     {"cmd": "/tag", "desc": "Assign a searchable tag to the current session"},

@@ -117,7 +117,9 @@ async def run_auto_dream(
     extra: str = "",
 ) -> dict[str, Any]:
     """Run a locked 4-phase memory consolidation pass via the runtime."""
-    storage_dir = getattr(runtime, "_storage_path", None) or (pathlib.Path.cwd() / ".micro_harness_data")
+    from ..core.paths import project_data_dir
+
+    storage_dir = getattr(runtime, "_storage_path", None) or project_data_dir()
     memory_root = pathlib.Path(storage_dir) / "memory"
     memory_root.mkdir(parents=True, exist_ok=True)
     lock = ConsolidationLock(memory_root)

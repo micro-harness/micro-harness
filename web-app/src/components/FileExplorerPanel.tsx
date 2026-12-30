@@ -73,6 +73,11 @@ interface OpenFileTab {
   error: string;
 }
 
+function isHtmlFile(path: string): boolean {
+  const low = (path || '').toLowerCase();
+  return low.endsWith('.html') || low.endsWith('.htm');
+}
+
 function fileIcon(name: string, isDir: boolean, expanded = false): ReactNode {
   if (isDir) {
     return expanded ? <FolderOpen size={14} className="fe-icon folder open" /> : <Folder size={14} className="fe-icon folder" />;
@@ -963,7 +968,7 @@ export function FileExplorerPanel({
   const wsShort = (workspaceRoot.replace(/\\/g, '/').split('/').filter(Boolean).pop()) || 'workspace';
   const isDirty = Boolean(currentTab && currentTab.draftContent !== currentTab.originalContent);
   const canRenderPreview = Boolean(
-    currentTab && (isMarkdownFile(currentTab.path) || currentTab.isImage),
+    currentTab && (isMarkdownFile(currentTab.path) || isHtmlFile(currentTab.path) || currentTab.isImage),
   );
   const canEdit = Boolean(currentTab && (!currentTab.isBinary || currentTab.ext === '.svg') && !currentTab.truncated);
   const langLabel = currentTab ? detectLanguage(currentTab.path) : '';
@@ -1254,7 +1259,7 @@ export function FileExplorerPanel({
                       <span>Edit</span>
                     </button>
                   )}
-                  {canEdit && isMarkdownFile(currentTab.path) && (
+                  {canEdit && (isMarkdownFile(currentTab.path) || isHtmlFile(currentTab.path)) && (
                     <button
                       type="button"
                       className={`fe-seg-btn${currentTab.mode === 'split' ? ' active' : ''}`}
@@ -1458,6 +1463,13 @@ export function FileExplorerPanel({
                 currentPath={currentTab.path}
                 onOpenRelativeFile={(rel) => void openFile(rel)}
               />
+            ) : currentTab.mode === 'preview' && isHtmlFile(currentTab.path) ? (
+              <iframe
+                title={`Preview ${currentTab.name}`}
+                className="fe-html-preview"
+                sandbox="allow-scripts allow-forms allow-modals"
+                srcDoc={currentTab.draftContent}
+              />
             ) : currentTab.mode === 'edit' ? (
               <LiveCodeEditor
                 value={currentTab.draftContent}
@@ -1487,11 +1499,20 @@ export function FileExplorerPanel({
                 </div>
                 <div className="fe-split-divider" />
                 <div className="fe-split-pane preview">
-                  <MarkdownDocument
-                    content={currentTab.draftContent}
-                    currentPath={currentTab.path}
-                    onOpenRelativeFile={(rel) => void openFile(rel)}
-                  />
+                  {isHtmlFile(currentTab.path) ? (
+                    <iframe
+                      title={`Live preview ${currentTab.name}`}
+                      className="fe-html-preview"
+                      sandbox="allow-scripts allow-forms allow-modals"
+                      srcDoc={currentTab.draftContent}
+                    />
+                  ) : (
+                    <MarkdownDocument
+                      content={currentTab.draftContent}
+                      currentPath={currentTab.path}
+                      onOpenRelativeFile={(rel) => void openFile(rel)}
+                    />
+                  )}
                 </div>
               </div>
             ) : (

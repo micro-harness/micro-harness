@@ -729,7 +729,39 @@ textarea:focus, textarea:focus-visible {
   color: var(--text-dim);
   font-variant-numeric: tabular-nums;
 }
+.composer-input-wrap {
+  position: relative;
+  width: 100%;
+}
+.composer-backdrop {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  overflow: hidden;
+  font-family: inherit;
+  font-size: 14px;
+  line-height: 1.5;
+  letter-spacing: normal;
+  color: var(--text);
+  white-space: pre-wrap;
+  word-wrap: break-word;
+  overflow-wrap: break-word;
+  padding: 0;
+  margin: 0;
+}
+.composer-slash-token {
+  color: var(--accent);
+  background: rgba(86, 134, 254, 0.14);
+  border-radius: 3px;
+  box-shadow: 0 0 0 2px rgba(86, 134, 254, 0.14);
+}
+.composer-slash-token.matched {
+  color: rgb(130, 166, 255);
+  background: rgba(86, 134, 254, 0.22);
+  box-shadow: 0 0 0 2px rgba(86, 134, 254, 0.22);
+}
 .composer-input {
+  position: relative;
   width: 100%;
   min-height: 36px;
   max-height: 180px;
@@ -737,10 +769,46 @@ textarea:focus, textarea:focus-visible {
   border: none;
   background: transparent;
   outline: none;
+  font-family: inherit;
   font-size: 14px;
+  line-height: 1.5;
+  letter-spacing: normal;
+  padding: 0;
+  margin: 0;
   color: var(--text);
 }
+.composer-input.has-slash-highlight {
+  color: transparent;
+  caret-color: var(--text);
+}
 .composer-input::placeholder { color: var(--text-dim); }
+.slash-cmd-pill {
+  display: inline-block;
+  font-family: var(--font-mono);
+  font-size: 12.5px;
+  font-weight: 600;
+  color: rgb(130, 166, 255);
+  background: rgba(86, 134, 254, 0.18);
+  border: 1px solid rgba(86, 134, 254, 0.35);
+  border-radius: 5px;
+  padding: 0 6px;
+  line-height: 1.45;
+}
+.fe-html-preview {
+  width: 100%;
+  height: 100%;
+  min-height: 420px;
+  border: none;
+  background: #ffffff;
+}
+.code-html-preview {
+  width: 100%;
+  height: 420px;
+  border: none;
+  border-top: 1px solid var(--border);
+  background: #ffffff;
+  display: block;
+}
 .composer-meta {
   display: flex;
   align-items: center;
@@ -779,39 +847,46 @@ textarea:focus, textarea:focus-visible {
 /* Menus */
 .slash-menu, .popover-menu {
   position: absolute;
-  bottom: calc(100% + 6px);
-  border: 1px solid var(--border-strong);
+  bottom: calc(100% + 8px);
+  border: 1px solid #2a2a2f;
   border-radius: var(--radius-md);
-  background: var(--bg-elevated);
-  padding: 4px;
-  z-index: 40;
-  box-shadow: 0 16px 40px rgba(0, 0, 0, 0.85);
+  background: #0d0d0f;
+  backdrop-filter: blur(14px);
+  padding: 6px;
+  z-index: 60;
+  overflow: hidden;
+  box-shadow: 0 18px 44px rgba(0, 0, 0, 0.92);
   animation: popoverIn 140ms cubic-bezier(0.2, 0.8, 0.2, 1) both;
 }
 .slash-menu { left: 24px; right: 24px; max-height: 240px; overflow-y: auto; }
 .menu-anchor { position: relative; display: inline-block; }
-.popover-menu { left: 0; min-width: 256px; }
+.popover-menu { left: 0; min-width: 268px; display: flex; flex-direction: column; gap: 3px; }
 .popover-title {
   font-family: var(--font-mono);
   font-size: 10px;
   text-transform: uppercase;
   letter-spacing: 0.08em;
   color: var(--text-dim);
-  padding: 5px 8px;
+  padding: 4px 8px 6px;
+  border-bottom: 1px solid #1c1c21;
   margin-bottom: 2px;
 }
 .slash-item, .popover-item {
   display: flex;
   width: 100%;
   text-align: left;
-  border: none;
+  border: 1px solid transparent;
   border-radius: var(--radius-sm);
-  padding: 7px 10px;
+  padding: 8px 10px;
   background: transparent;
+  cursor: pointer;
 }
 .slash-item { justify-content: flex-start; gap: 12px; font-family: var(--font-mono); font-size: 12px; }
 .popover-item { flex-direction: column; align-items: flex-start; gap: 2px; }
-.slash-item.active, .slash-item:hover, .popover-item:hover, .popover-item.selected { background: var(--bg-selected); }
+.slash-item.active, .slash-item:hover, .popover-item:hover, .popover-item.selected {
+  background: #17171c;
+  border-color: rgba(255, 255, 255, 0.08);
+}
 .slash-item .cmd { min-width: 112px; color: var(--text); font-weight: 500; }
 .slash-item .desc { color: var(--text-muted); font-size: 11.5px; }
 .popover-item-head { display: flex; justify-content: space-between; width: 100%; font-size: 12.5px; font-weight: 500; color: var(--text); }

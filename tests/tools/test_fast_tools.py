@@ -314,7 +314,7 @@ def test_skill_catalog_and_skill_loader_tool(tmp_path: pathlib.Path) -> None:
     from harness.core.types import ToolCall
     from harness.providers.base import ModelChunk
 
-    sdir = tmp_path / ".mh" / "skills" / "demo-skill"
+    sdir = tmp_path / ".zeroharness" / "skills" / "demo-skill"
     sdir.mkdir(parents=True)
     (sdir / "SKILL.md").write_text(
         "---\nname: demo-skill\ndescription: Helps with demo tasks.\n---\n# Demo\nRun demo step 1.\n",

@@ -251,10 +251,11 @@ class SubagentDelegator:
         wt_path_str = ""
         if (isolation or "").strip().lower() == "worktree" and getattr(self.runtime, "_workspace_root", None) is not None:
             import subprocess
+            from ..core.paths import worktrees_dir
             from ..core.subproc import win_no_window_kwargs
 
             ws = self.runtime._workspace_root
-            wt_dir = ws / ".micro_harness_data" / "worktrees" / tid
+            wt_dir = worktrees_dir(ws) / tid
             wt_dir.parent.mkdir(parents=True, exist_ok=True)
             proc = subprocess.run(
                 ["git", "worktree", "add", "-b", f"wt-{tid}", str(wt_dir), "HEAD"],

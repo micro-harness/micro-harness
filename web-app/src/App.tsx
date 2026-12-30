@@ -908,10 +908,16 @@ export function App() {
     }
     if (ev.type === 'step.end') {
       const usage = (d.usage || {}) as Record<string, number>;
+      const stepTtft = Number(d.ttft_ms || 0);
+      const stepTps = Number(d.tok_per_sec || 0);
       mutateSession(targetSid, (st) => {
         if (usage.input_tokens) st.contextTokens = Number(usage.input_tokens);
         const cached = Number(usage.cached_tokens || usage.cache_read_input_tokens || 0);
         if (cached > 0) st.cachedTokens = cached;
+        if (stepTtft > 0 && (Number(d.step || 0) <= 1 || st.ttftMs <= 0)) {
+          st.ttftMs = Math.round(stepTtft);
+        }
+        if (stepTps > 0) st.tokPerSec = stepTps;
       });
       return;
     }
@@ -919,14 +925,22 @@ export function App() {
       const usage = (d.usage || {}) as Record<string, number>;
       const cached = Number(usage.cached_tokens || usage.cache_read_input_tokens || 0);
       const durMs = Math.round(performance.now() - startMs);
-      const genMs = firstRef.v > 0 ? Math.max(1, durMs - firstRef.v) : durMs;
+      const backendTtft = Number(d.ttft_ms || 0);
+      const backendTps = Number(d.tok_per_sec || 0);
+      const backendDecodeMs = Number(d.decode_ms || 0);
       const outTok = Number(usage.output_tokens || 0);
-      const tpsVal = genMs > 0 && outTok > 0 ? outTok / (genMs / 1000) : 0;
+      const fallbackGenMs = firstRef.v > 0 ? Math.max(1, durMs - firstRef.v) : durMs;
+      const tpsVal = backendTps > 0
+        ? backendTps
+        : (backendDecodeMs >= 20 && outTok > 0)
+          ? outTok / (backendDecodeMs / 1000)
+          : (fallbackGenMs > 0 && outTok > 0 ? outTok / (fallbackGenMs / 1000) : 0);
       const tpsStr = tpsVal > 0 ? tpsVal.toFixed(1) : undefined;
       const finalOut = String(d.output || '').trim();
       mutateSession(targetSid, (st) => {
         st.pendingQuestion = null;
         if (cached > 0) st.cachedTokens = cached;
+        if (backendTtft > 0) st.ttftMs = Math.round(backendTtft);
         if (tpsVal > 0) st.tokPerSec = tpsVal;
         const copy = st.entries.map((e) => (e.kind === 'working' && e.liveAction ? { ...e, liveAction: undefined } : e));
         const last = copy[copy.length - 1];
@@ -942,6 +956,11 @@ export function App() {
   }, [getSessionState, mutateSession, shortModel, updateSessionEntries]);
 
   const sendPrompt = async (text: string, images: ImagePayload[], opts?: { continueRun?: boolean }) => {
+    if ((!modelId || modelId === 'none') && !opts?.continueRun) {
+      pushToast('Select a model first before sending a message', 'info');
+      setModal('models');
+      return;
+    }
     const targetSid = sessionIdRef.current;
     const targetState = getSessionState(targetSid);
     if (targetState.pendingQuestion && text.trim() && !opts?.continueRun) {
@@ -1042,6 +1061,16 @@ export function App() {
   const revertMessage = async (userTurnIndex: number) => {
     const targetSid = sessionIdRef.current;
     if (getSessionState(targetSid).streaming) return;
+    const findLocalTurn = () => {
+      let seen = 0;
+      const entries = getSessionState(targetSid).entries;
+      for (let i = 0; i < entries.length; i++) {
+        if (entries[i].kind !== 'user') continue;
+        if (seen === userTurnIndex) return { idx: i, prompt: entries[i].text || '' };
+        seen++;
+      }
+      return null;
+    };
     try {
       const res = await api.revertSession(targetSid, userTurnIndex);
       setDraftOverride(res.reverted_prompt);
@@ -1058,13 +1087,34 @@ export function App() {
       });
       pushToast(`Reverted ${res.removed_count} message(s)`, 'info');
     } catch (err) {
-      pushToast(String(err), 'err');
+      const msg = String(err);
+      const local = findLocalTurn();
+      if (local && /out of range/i.test(msg)) {
+        setDraftOverride(local.prompt);
+        mutateSession(targetSid, (st) => {
+          st.canContinue = false;
+          st.entries = st.entries.slice(0, local.idx);
+        });
+        pushToast('Reverted unsaved turn', 'info');
+        return;
+      }
+      pushToast(msg, 'err');
     }
   };
 
   const retryMessage = async (userTurnIndex: number) => {
     const targetSid = sessionIdRef.current;
     if (getSessionState(targetSid).streaming) return;
+    const findLocalTurn = () => {
+      let seen = 0;
+      const entries = getSessionState(targetSid).entries;
+      for (let i = 0; i < entries.length; i++) {
+        if (entries[i].kind !== 'user') continue;
+        if (seen === userTurnIndex) return { idx: i, prompt: entries[i].text || '' };
+        seen++;
+      }
+      return null;
+    };
     try {
       const res = await api.revertSession(targetSid, userTurnIndex);
       mutateSession(targetSid, (st) => {
@@ -1080,7 +1130,17 @@ export function App() {
       });
       await sendPrompt(res.reverted_prompt, []);
     } catch (err) {
-      pushToast(String(err), 'err');
+      const msg = String(err);
+      const local = findLocalTurn();
+      if (local && /out of range/i.test(msg)) {
+        mutateSession(targetSid, (st) => {
+          st.canContinue = false;
+          st.entries = st.entries.slice(0, local.idx);
+        });
+        await sendPrompt(local.prompt, []);
+        return;
+      }
+      pushToast(msg, 'err');
     }
   };
 
@@ -1118,9 +1178,31 @@ export function App() {
       const hist = await api.history(sid);
       if (sessionIdRef.current !== sid) return;
       if (hist.permission?.mode) setPermissionMode(hist.permission.mode);
+      if (hist.model) {
+        const [p, ...rest] = hist.model.split(':');
+        if (rest.length) {
+          setProvider(p);
+          setModelId(rest.join(':'));
+        } else {
+          setModelId(hist.model);
+        }
+        void api.updateSettings({ model: hist.model, session_id: sid }).then((s) => {
+          if (sessionIdRef.current !== sid) return;
+          if (typeof s.context_window === 'number') setContextWindow(s.context_window);
+          if (Array.isArray(s.supported_efforts) && s.supported_efforts.length > 0) {
+            const nextEfforts = s.supported_efforts;
+            const nextDefault = s.default_effort || nextEfforts[nextEfforts.length - 1] || 'off';
+            setSupportedEfforts(nextEfforts);
+            setDefaultEffort(nextDefault);
+            setThinkingDepth((cur) => (nextEfforts.includes(cur) ? cur : nextDefault));
+          }
+        }).catch(() => {});
+      }
       const events = hist.events || [];
       let ctxTok = 0;
       let cachedTok = 0;
+      let loadedTtft = 0;
+      let loadedTps = 0;
       let loadedTodos: TodoItem[] = [];
       let loadedEntries: ChatEntry[] = [];
       if (events.length) {
@@ -1217,6 +1299,8 @@ export function App() {
             if (usage.input_tokens) ctxTok = Number(usage.input_tokens);
             const cached = Number(usage.cached_tokens || usage.cache_read_input_tokens || 0);
             if (cached > 0) cachedTok = cached;
+            if (!loadedTtft && Number(d.ttft_ms || 0) > 0) loadedTtft = Math.round(Number(d.ttft_ms));
+            if (Number(d.tok_per_sec || 0) > 0) loadedTps = Number(d.tok_per_sec);
           } else if (ev.type === 'system.recap') {
             flushWorking();
             const recapText = String(d.recap || '').trim();
@@ -1228,6 +1312,21 @@ export function App() {
             const usage = (d.usage || {}) as Record<string, number>;
             const cached = Number(usage.cached_tokens || usage.cache_read_input_tokens || 0);
             if (cached > 0) cachedTok = cached;
+            if (Number(d.ttft_ms || 0) > 0) loadedTtft = Math.round(Number(d.ttft_ms));
+            if (Number(d.tok_per_sec || 0) > 0) loadedTps = Number(d.tok_per_sec);
+          } else if (ev.type === 'session.reverted') {
+            pendingSteps = [];
+            const targetTurn = Number(d.user_turn_index ?? -1);
+            if (targetTurn >= 0) {
+              let seenU = 0;
+              const cutIdx = next.findIndex((item) => {
+                if (item.kind !== 'user') return false;
+                if (seenU === targetTurn) return true;
+                seenU++;
+                return false;
+              });
+              if (cutIdx !== -1) next.splice(cutIdx);
+            }
           }
         }
         flushWorking();
@@ -1241,6 +1340,8 @@ export function App() {
           cur.todos = loadedTodos;
           cur.contextTokens = ctxTok;
           cur.cachedTokens = cachedTok;
+          cur.ttftMs = loadedTtft;
+          cur.tokPerSec = loadedTps;
         }
       });
       if (hist.active_run_id) {
@@ -1516,6 +1617,7 @@ export function App() {
           />
           {!pendingQuestion && (
           <Composer
+            sessionId={sessionId}
             commands={slashCommands}
             onPreviewImage={setPreviewImage}
             mode={permissionMode}
@@ -1569,7 +1671,10 @@ export function App() {
             }}
             onOpenModels={() => setModal('models')}
             onSelectPermission={async (mode) => {
-              await api.setPermission(sessionId, mode).catch(() => {});
+              await Promise.all([
+                api.setPermission(sessionId, mode).catch(() => {}),
+                api.updateSettings({ permission_mode: mode }).catch(() => {}),
+              ]);
               setPermissionMode(mode);
               pushToast(`Permission: ${mode}`, 'info');
             }}
@@ -1746,6 +1851,7 @@ export function App() {
       <SettingsModal
         view={modal}
         api={api}
+        sessionId={sessionId}
         onNavigate={setModal}
         onOpenProvidersPage={() => {
           setModal(null);
@@ -1760,7 +1866,7 @@ export function App() {
             api={api}
             activeModel={provider && modelId ? `${provider}:${modelId}` : modelId}
             onSelectModel={async (spec) => {
-              await api.updateSettings({ model: spec });
+              await api.updateSettings({ model: spec, session_id: sessionId });
               await refreshMeta();
             }}
             onClose={() => {

@@ -38,6 +38,8 @@ async def handle_file_routes(
             await server._send_json(writer, "400 Bad Request", {"error": str(exc)})
             return True
 
+        from ...core.paths import IGNORED_DATA_DIRS
+
         skip_search_dirs = {
             ".git",
             "node_modules",
@@ -50,7 +52,7 @@ async def handle_file_routes(
             "dist",
             "build",
             ".next",
-            ".micro_harness_data",
+            *IGNORED_DATA_DIRS,
         }
         entries: list[dict[str, Any]] = []
         truncated = False

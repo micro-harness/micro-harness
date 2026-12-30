@@ -105,6 +105,7 @@ export class HarnessApi {
   }
   history(sid: string) {
     return this.get<{
+      model?: string;
       permission?: { mode: string };
       messages: Array<{ role: string; content: string }>;
       events?: StreamEvent[];

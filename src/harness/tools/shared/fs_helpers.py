@@ -15,6 +15,8 @@ import re
 import shutil
 import subprocess
 
+from ...core.paths import IGNORED_DATA_DIRS
+
 _SKIP_DIRS = {
     ".git",
     "__pycache__",
@@ -25,7 +27,7 @@ _SKIP_DIRS = {
     "dist",
     "build",
     "jobs",
-    ".micro_harness_data",
+    *IGNORED_DATA_DIRS,
 }
 
 _PUNCT_TRANS = str.maketrans(

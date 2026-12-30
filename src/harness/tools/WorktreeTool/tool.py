@@ -18,13 +18,15 @@ def make_create_worktree_tool(workspace_root: pathlib.Path) -> ToolSpec:
     root = workspace_root.resolve()
 
     def create_worktree(branch_name: str, base_ref: str = "HEAD") -> str:
-        """Create an isolated git worktree under `.micro_harness_data/worktrees/<branch>`."""
+        """Create an isolated git worktree under `.zeroharness_data/worktrees/<branch>`."""
         clean = re.sub(r"[^A-Za-z0-9_.-]+", "-", (branch_name or "").strip()).strip("-")
         if not clean:
             return "ERROR: branch_name is required."
-        wt_dir = root / ".micro_harness_data" / "worktrees" / clean
-        wt_dir.parent.mkdir(parents=True, exist_ok=True)
+        from ...core.paths import worktrees_dir
         from ...core.subproc import win_no_window_kwargs
+
+        wt_dir = worktrees_dir(root) / clean
+        wt_dir.parent.mkdir(parents=True, exist_ok=True)
 
         proc = subprocess.run(
             ["git", "worktree", "add", "-b", clean, str(wt_dir), base_ref or "HEAD"],
