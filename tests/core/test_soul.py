@@ -34,14 +34,18 @@ personality:
     assert p["roles"]["security"]["style"] == "skeptical and vigilant"
 
 
-def test_load_soul_from_repo_and_role_overlays() -> None:
+def test_load_soul_from_repo_and_role_overlays(tmp_path: pathlib.Path) -> None:
     repo_root = pathlib.Path(__file__).resolve().parents[2]
     profile = load_soul(search_dirs=(repo_root,))
     assert profile is not None
-    assert "The Identity Behind the Intelligence" in profile.soul_text
     assert profile.personality["confidence"] == "high"
     assert profile.personality["sarcasm"] == "moderate"
     assert profile.communication["concise"] is True
+
+    (tmp_path / "SOUL.md").write_text("# Custom Soul\nSharp and direct.\n", encoding="utf-8")
+    custom_profile = load_soul(search_dirs=(tmp_path,))
+    assert custom_profile is not None
+    assert "Sharp and direct." in custom_profile.soul_text
 
     sec_block = render_soul_block(profile, role="security")
     assert "skeptical and vigilant" in sec_block
@@ -55,7 +59,7 @@ def test_load_soul_from_repo_and_role_overlays() -> None:
     assert "curious and analytical" in combined
 
 
-def test_subagent_inherits_soul_with_role_overlay() -> None:
+def test_subagent_inherits_soul_with_role_overlay(tmp_path: pathlib.Path) -> None:
     captured_system: list[str] = []
 
     class CapturingChild(MockProvider):
@@ -68,7 +72,12 @@ def test_subagent_inherits_soul_with_role_overlay() -> None:
 
     async def _run() -> None:
         repo_root = pathlib.Path(__file__).resolve().parents[2]
-        profile = load_soul(search_dirs=(repo_root,))
+        (tmp_path / "SOUL.md").write_text("# Subagent Soul\nSharp and direct.\n", encoding="utf-8")
+        (tmp_path / "personality.yaml").write_text(
+            (repo_root / "personality.yaml").read_text(encoding="utf-8"),
+            encoding="utf-8",
+        )
+        profile = load_soul(search_dirs=(tmp_path,))
         rt = Runtime()
         delegator = SubagentDelegator(rt, default_model=CapturingChild(), soul_profile=profile)
         h = await delegator.spawn("Audit auth boundary", role="security", label="sec-audit")
@@ -77,5 +86,5 @@ def test_subagent_inherits_soul_with_role_overlay() -> None:
 
     asyncio.run(_run())
     assert captured_system
-    assert "The Identity Behind the Intelligence" in captured_system[0]
+    assert "Sharp and direct." in captured_system[0]
     assert "skeptical and vigilant" in captured_system[0]

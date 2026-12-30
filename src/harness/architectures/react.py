@@ -353,6 +353,49 @@ class ReActArchitecture(Architecture):
                     err_l = str(exc).lower()
                     is_overflow = ("context" in err_l or "token" in err_l) and ("limit" in err_l or "length" in err_l or "400" in err_l or "too long" in err_l)
                     is_transient = any(tok in err_l for tok in ("429", "502", "503", "504", "timeout", "temporarily", "rate limit"))
+                    has_images = any(getattr(m, "images", None) for m in model_msgs)
+                    has_videos = any(getattr(m, "videos", None) for m in model_msgs)
+                    is_media_err = is_transient or any(tok in err_l for tok in ("safety", "image", "vision", "video", "multimodal", "400", "500"))
+                    if has_images and is_media_err and not text_parts and not ctx.variables.get("_mirage_fallback_applied"):
+                        from ..perception.mirage import MiragePipeline, offload_oldest_images
+
+                        mirage_pipe = ctx.variables.get("_mirage_pipeline")
+                        if mirage_pipe is None:
+                            mirage_pipe = MiragePipeline()
+                            ctx.variables["_mirage_pipeline"] = mirage_pipe
+                        offloaded = await offload_oldest_images(model_msgs, mirage_pipe, keep_latest=0)
+                        if offloaded > 0:
+                            ctx.variables["_mirage_fallback_applied"] = True
+                            await ctx.emit(
+                                "context.injection",
+                                {
+                                    "source": "mirage-fallback",
+                                    "step": ctx.steps,
+                                    "sections": [
+                                        {
+                                            "name": "mirage-fallback",
+                                            "text": f"Direct image request failed ({exc}); converted {offloaded} image(s) via Mirage fallback.",
+                                        }
+                                    ],
+                                },
+                                durable=True,
+                            )
+                            continue
+                    if has_videos and is_media_err and not text_parts and not ctx.variables.get("_video_fallback_applied"):
+                        for m in model_msgs:
+                            if getattr(m, "videos", None):
+                                m.videos = []
+                        ctx.variables["_video_fallback_applied"] = True
+                        model_msgs.append(
+                            Message(
+                                role=Role.USER,
+                                content=(
+                                    f"<system-reminder>\nDirect video upload failed ({exc}). "
+                                    "Inspect extracted frames or contact sheets as images instead.\n</system-reminder>"
+                                ),
+                            )
+                        )
+                        continue
                     if is_overflow and not text_parts and int(ctx.variables.get("_overflow_retries", 0)) < 2:
                         retries = int(ctx.variables.get("_overflow_retries", 0)) + 1
                         ctx.variables["_overflow_retries"] = retries
@@ -660,6 +703,48 @@ class ReActArchitecture(Architecture):
                 ctx.add_message(tool_msg)
                 if ctx.memory is not None:
                     ctx.memory.append_session_message(tool_msg)
+
+            pending_images = [img for res in results if res.ok and res.images for img in res.images]
+            if pending_images:
+                use_mirage = bool(ctx.variables.get("_use_mirage", False))
+                mirage_pipe = ctx.variables.get("_mirage_pipeline")
+                if not use_mirage or mirage_pipe is None:
+                    ctx.add_message(Message(role=Role.USER, content="Attached image(s) from tool output:", images=pending_images))
+                else:
+                    import base64 as _b64
+                    from ..perception.mirage import ImageInput
+
+                    mirage_texts: list[str] = []
+                    for data_url in pending_images:
+                        if data_url.startswith("data:") and ";base64," in data_url:
+                            hdr, b64_part = data_url.split(";base64,", 1)
+                            mime = hdr[5:]
+                            mres = await mirage_pipe.process(
+                                ImageInput(data=_b64.b64decode(b64_part), mime_type=mime),
+                                event_bus=ctx.event_bus,
+                                run_id=ctx.run_id,
+                                agent_id=ctx.agent_id,
+                                session_id=ctx.session_id,
+                            )
+                            mirage_texts.append(mres.to_context_text())
+                    if mirage_texts:
+                        ctx.add_message(Message(role=Role.USER, content="\n\n".join(mirage_texts)))
+            pending_videos = [vid for res in results if res.ok and res.videos for vid in res.videos]
+            if pending_videos:
+                if bool(ctx.variables.get("_supports_video", False)):
+                    ctx.add_message(Message(role=Role.USER, content="Attached video(s) from tool output:", videos=pending_videos))
+                else:
+                    ctx.add_message(
+                        Message(
+                            role=Role.USER,
+                            content=(
+                                "<system-reminder>\n"
+                                "Active model does not support direct video input. Extract frames/contact sheets "
+                                "(e.g. via ffmpeg) and inspect them as images instead.\n"
+                                "</system-reminder>"
+                            ),
+                        )
+                    )
             if user_declined:
                 return RunResult(
                     run_id=ctx.run_id,

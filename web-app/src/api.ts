@@ -11,6 +11,8 @@ export interface SettingsData {
   supported_efforts?: string[];
   default_effort?: string;
   mirage_enabled: boolean;
+  mirage_installed?: boolean;
+  fallback_status?: Record<string, boolean>;
   time_context: boolean;
   genui_enabled?: boolean;
   recaps_enabled?: boolean;
@@ -104,6 +106,8 @@ export class HarnessApi {
       permission?: { mode: string };
       messages: Array<{ role: string; content: string }>;
       events?: StreamEvent[];
+      active_run_id?: string | null;
+      last_event_seq?: number;
     }>(`/sessions/${encodeURIComponent(sid)}/history`);
   }
   setPermission(sid: string, mode: string) { return this.post(`/sessions/${encodeURIComponent(sid)}/permission`, { mode }); }
@@ -419,6 +423,9 @@ export class HarnessApi {
     return res.json();
   }
   reload(force = true) { return this.post<{ ok: boolean; reloaded: string[] }>('/reload', { force }); }
+  installMirage() {
+    return this.post<{ ok: boolean; mirage_installed: boolean; fallback_status: Record<string, boolean>; log?: string }>('/mirage/install', {});
+  }
   async requestRecap(sessionId: string, opts?: { force?: boolean; signal?: AbortSignal }) {
     const res = await fetch(`${this.baseUrl}/sessions/${encodeURIComponent(sessionId)}/recap`, {
       method: 'POST',
@@ -438,6 +445,10 @@ export class HarnessApi {
       selected?: string[];
       custom?: string;
       skipped?: boolean;
+      secret_value?: string;
+      key_name?: string;
+      file_path?: string;
+      format?: string;
     },
   ) {
     return this.post<{ ok: boolean; question_id: string }>('/questions/answer', { question_id: questionId, ...payload });
@@ -488,6 +499,47 @@ export class HarnessApi {
           buffer = buffer.slice(idx + sepLen);
           const ev = parseSse(block);
           if (ev) yield ev;
+        }
+      }
+      if (buffer.trim()) {
+        const ev = parseSse(buffer);
+        if (ev) yield ev;
+      }
+    } finally {
+      reader.releaseLock();
+    }
+  }
+
+  async *streamEvents(opts: { sessionId: string; runId?: string; since?: number; signal?: AbortSignal }): AsyncGenerator<StreamEvent> {
+    const params = new URLSearchParams();
+    params.set('session_id', opts.sessionId);
+    if (opts.runId) params.set('run_id', opts.runId);
+    if (typeof opts.since === 'number' && opts.since > 0) params.set('since', String(opts.since));
+    const res = await fetch(`${this.baseUrl}/events?${params.toString()}`, {
+      method: 'GET',
+      headers: this.headers(),
+      signal: opts.signal,
+    });
+    if (!res.ok || !res.body) throw new Error(`Event stream failed (${res.status})`);
+    const reader = res.body.getReader();
+    const decoder = new TextDecoder();
+    let buffer = '';
+    try {
+      while (true) {
+        const { value, done } = await reader.read();
+        if (done) break;
+        buffer += decoder.decode(value, { stream: true });
+        let idx: number;
+        while ((idx = buffer.search(/\r?\n\r?\n/)) !== -1) {
+          const m = buffer.slice(idx).match(/^\r?\n\r?\n/);
+          const sepLen = m ? m[0].length : 2;
+          const block = buffer.slice(0, idx);
+          buffer = buffer.slice(idx + sepLen);
+          const ev = parseSse(block);
+          if (ev) {
+            yield ev;
+            if (ev.type === 'run.end' || ev.type === 'error') return;
+          }
         }
       }
       if (buffer.trim()) {

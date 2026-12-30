@@ -256,6 +256,26 @@ async def offload_oldest_images(
     return count
 
 
+def get_mirage_fallback_status() -> dict[str, bool]:
+    """Check availability of Mirage (cactus-compute) and local media/ASR fallbacks."""
+    import importlib.util
+    import shutil
+
+    tinyasr_dir = pathlib.Path.home() / ".cache" / "watch" / "tinyasr"
+    tinyasr_ready = bool(
+        shutil.which("tinyasr")
+        or (tinyasr_dir.is_dir() and any(tinyasr_dir.rglob("*.bin")))
+        or (tinyasr_dir.is_dir() and any(tinyasr_dir.rglob("tinyasr*")))
+    )
+    return {
+        "cactus": importlib.util.find_spec("cactus") is not None,
+        "pillow": importlib.util.find_spec("PIL") is not None,
+        "ffmpeg": shutil.which("ffmpeg") is not None,
+        "yt_dlp": shutil.which("yt-dlp") is not None,
+        "tinyasr": tinyasr_ready,
+    }
+
+
 class MiragePipeline:
     """Toggleable image handling pipeline with SQLite + in-RAM content-addressed caching."""
 
@@ -281,6 +301,14 @@ class MiragePipeline:
 
     def close(self) -> None:
         self._conn.close()
+
+    def refresh_processor(self) -> bool:
+        """Re-detect optional local Cactus/Mirage processor after runtime installation."""
+        proc = _auto_detect_cactus_processor()
+        if proc is not None:
+            self._processor = proc
+            return True
+        return False
 
     def should_use_mirage(self, *, model_supports_image: bool) -> bool:
         """Exact routing rule: enabled -> always; disabled + no vision -> fallback to Mirage."""

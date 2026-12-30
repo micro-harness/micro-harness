@@ -258,10 +258,19 @@ async def handle_session_routes(
                     ev = {**ev, "data": {**d, "args": slim_args}}
             events.append(ev)
         pol = server.runtime.get_permission_policy(sid).to_dict()
+        active_run_id = server.runtime._active_session_runs.get(sid)
+        last_seq = server.runtime.event_bus.last_seq
         await server._send_json(
             writer,
             "200 OK",
-            {"session_id": sid, "permission": pol, "messages": msgs, "events": events},
+            {
+                "session_id": sid,
+                "permission": pol,
+                "messages": msgs,
+                "events": events,
+                "active_run_id": active_run_id,
+                "last_event_seq": last_seq,
+            },
         )
         return True
 
@@ -269,7 +278,6 @@ async def handle_session_routes(
         sid = unquote(path[len("/sessions/") : -len("/todos")]).strip("/")
         if server.runtime.todos is not None:
             server.runtime.todos.clear(sid)
-        from ...core.types import StreamEvent
 
         await server.runtime.event_bus.emit(
             StreamEvent(

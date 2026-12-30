@@ -42,6 +42,7 @@ export function SettingsModal({
   const [cfgModelFilter, setCfgModelFilter] = useState('');
   const [cfgKey, setCfgKey] = useState('');
   const [loadingModels, setLoadingModels] = useState(false);
+  const [installingMirage, setInstallingMirage] = useState(false);
   const [wsInput, setWsInput] = useState('');
   const [wsRecent, setWsRecent] = useState<string[]>([]);
   const [wsBrowse, setWsBrowse] = useState<{ current: string; parent: string; shortcuts: Array<{ name: string; path: string }>; dirs: Array<{ name: string; path: string }> } | null>(null);
@@ -116,12 +117,45 @@ export function SettingsModal({
                 }}>{settings.genui_enabled ? 'ON' : 'OFF'}</button>
               </div>
               <div className="setting-row">
-                <div><div className="label">Mirage Pipeline</div><div className="desc">Force all images through Mirage perception cache</div></div>
-                <button className={`pill-btn${settings.mirage_enabled ? ' green' : ''}`} onClick={async () => {
-                  const s = await api.updateSettings({ mirage_enabled: !settings.mirage_enabled });
-                  setSettings(s); await onSettingsChanged();
-                  onToast(`Mirage ${s.mirage_enabled ? 'ON' : 'AUTO'}`, 'ok');
-                }}>{settings.mirage_enabled ? 'ON' : 'OFF'}</button>
+                <div>
+                  <div className="label">Mirage Pipeline {settings.mirage_installed ? <span className="badge" style={{ marginLeft: 6, color: '#10b981' }}>Installed</span> : <span className="badge" style={{ marginLeft: 6, color: '#f59e0b' }}>Fallback only</span>}</div>
+                  <div className="desc">Force all images through Mirage perception cache (auto-fallback on vision errors)</div>
+                  {settings.fallback_status && (
+                    <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, marginTop: 6, fontSize: 11, opacity: 0.85 }}>
+                      {Object.entries(settings.fallback_status).map(([k, ok]) => (
+                        <span key={k} style={{ color: ok ? '#10b981' : '#9ca3af' }}>{ok ? '✓' : '○'} {k}</span>
+                      ))}
+                    </div>
+                  )}
+                </div>
+                <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
+                  {(!settings.mirage_installed || (settings.fallback_status && (!settings.fallback_status.pillow || !settings.fallback_status.tinyasr))) && (
+                    <button
+                      className="pill-btn accent"
+                      disabled={installingMirage}
+                      onClick={async () => {
+                        setInstallingMirage(true);
+                        try {
+                          const r = await api.installMirage();
+                          setSettings((prev) => prev ? { ...prev, mirage_installed: r.mirage_installed, fallback_status: r.fallback_status } : prev);
+                          await onSettingsChanged();
+                          onToast(r.ok ? 'Mirage & fallbacks installed' : 'Install finished with warnings', r.ok ? 'ok' : 'err');
+                        } catch (e) {
+                          onToast(String(e), 'err');
+                        } finally {
+                          setInstallingMirage(false);
+                        }
+                      }}
+                    >
+                      {installingMirage ? 'Installing...' : 'Install Mirage & Fallbacks'}
+                    </button>
+                  )}
+                  <button className={`pill-btn${settings.mirage_enabled ? ' green' : ''}`} onClick={async () => {
+                    const s = await api.updateSettings({ mirage_enabled: !settings.mirage_enabled });
+                    setSettings(s); await onSettingsChanged();
+                    onToast(`Mirage ${s.mirage_enabled ? 'ON' : 'AUTO'}`, 'ok');
+                  }}>{settings.mirage_enabled ? 'ON' : 'OFF'}</button>
+                </div>
               </div>
               <div className="setting-row">
                 <div><div className="label">Time Context</div><div className="desc">Inject current time, timezone, and elapsed duration</div></div>

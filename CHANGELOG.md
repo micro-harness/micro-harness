@@ -2,6 +2,26 @@
 
 All notable changes to **ZeroHarness** (`zeroharness`) by **TrixSec** are documented in this file.
 
+## [0.4.13] - 2026-12-30
+
+### Added
+- **Built-in `/watch` Video Understanding Skill (`builtin_skills/watch/`, `tools/tinyasr_cli/`)**:
+  - Watch any video URL or local path using `yt-dlp` + `ffmpeg` contact sheets + captions or Whisper (`tinyasr`, `groq`, `openai`, `whisperx`, or `gemini` engine).
+- **Direct Image & Native Video Input (`FileReadTool/tool.py`, `providers/base.py`, `catalog.py`, `transports.py`, `runtime.py`, `react.py`)**:
+  - `read_file` forwards images directly to vision-capable models when Mirage is disabled, and forwards `.mp4`/`.webm`/`.mov`/`.mkv` clips (up to 25MB) as `video_url` / `input_video` to native-video models (`nemotron-3.5-super`, `gemini-2.5`, `gemini-3`).
+- **Secure Credential Prompt `ask_secret` (`AskUserQuestionTool/tool.py`, `QuestionCard.tsx`, `server.py`)**:
+  - Prompts for API keys/secrets in a masked dock input and writes them directly to `.env`, JSON, or raw files on the backend without exposing secret values in chat history, SQLite, or LLM context.
+- **One-Click Mirage & Fallbacks Installer (`mirage.py`, `server.py`, `SettingsModal.tsx`)**:
+  - Added fallback status checks (`cactus-compute`, `pillow`, `ffmpeg`, `yt-dlp`, `tinyasr`) and `POST /mirage/install` in Settings.
+
+### Fixed
+- **Automatic Mirage Fallback on Vision Errors (`react.py`)**:
+  - On multimodal errors (such as NVIDIA NIM `503` content-safety screening), `react.py` converts `Message.images` via Mirage `offload_oldest_images` and retries instead of terminating the agent loop.
+- **Session Persistence, Live Reconnect & Event Order (`runtime.py`, `server.py`, `sessions.py`, `static.py`, `App.tsx`, `QuestionCard.tsx`)**:
+  - Detach-on-close SSE streaming keeps agents running across browser refreshes and reconnects live via `GET /events`.
+  - Emitted `run.start` before skill/Mirage `context.injection` so injections stay below the user prompt, showed new sessions in Recents immediately, enabled `force=true` steering, docked `QuestionCard` with `Minimize`/hidden composer so chat stays scrollable, and prioritized `web-app/dist/` over stale `web_dist/` in local checkouts.
+  - Lowered `OpenAICompatTransport` default timeout to `90s` with `30s` stale-socket recovery on pooled connections, and removed unused `SOUL.md`.
+
 ## [0.4.12] - 2026-12-29
 
 ### Added

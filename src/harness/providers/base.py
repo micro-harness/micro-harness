@@ -41,6 +41,7 @@ class ModelSpec:
     max_tokens: int = 8_192
     reasoning: bool = False
     supports_image: bool = False
+    supports_video: bool = False
 
 
 @dataclass(frozen=True, slots=True)

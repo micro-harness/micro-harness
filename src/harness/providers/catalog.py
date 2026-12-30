@@ -56,6 +56,8 @@ def get_provider(provider_id: str) -> ProviderProfile | None:
             max_tokens=int(m.get("max", 8_192)),
             reasoning=bool(m.get("r", 0)),
             supports_image=bool(m.get("img", 0)),
+            supports_video=bool(m.get("vid", 0))
+            or any(k in mid.lower() for k in ("nemotron-3.5-super", "gemini-2.5", "gemini-3")),
         )
         for mid, m in raw.get("models", {}).items()
     }

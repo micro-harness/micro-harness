@@ -149,7 +149,19 @@ function appendWorkingStep(
 
 export function App() {
   const api = useMemo(() => new HarnessApi(), []);
-  const [sessionId, setSessionId] = useState(() => `sess_${Math.random().toString(16).slice(2, 14)}`);
+  const restoredSidRef = useRef<string | null>(null);
+  const [sessionId, setSessionId] = useState(() => {
+    try {
+      const saved = window.sessionStorage.getItem('zh_active_session_id');
+      if (saved && saved.trim()) {
+        restoredSidRef.current = saved.trim();
+        return saved.trim();
+      }
+    } catch {
+      // ignore storage errors
+    }
+    return `sess_${Math.random().toString(16).slice(2, 14)}`;
+  });
   const [tabs, setTabs] = useState<TabItem[]>(() => [{ id: sessionId, title: 'New session' }]);
   const [sessions, setSessions] = useState<SessionInfo[]>([]);
   const [slashCommands, setSlashCommands] = useState<Array<{ cmd: string; desc: string; kind?: string; plugin?: string }>>([]);
@@ -315,7 +327,22 @@ export function App() {
     }
   }, [api]);
 
-  useEffect(() => { void refreshMeta(); }, [refreshMeta]);
+  useEffect(() => {
+    try {
+      window.sessionStorage.setItem('zh_active_session_id', sessionId);
+    } catch {
+      // ignore
+    }
+  }, [sessionId]);
+
+  useEffect(() => {
+    void refreshMeta();
+    const restored = restoredSidRef.current;
+    if (restored) {
+      restoredSidRef.current = null;
+      void resumeSession(restored);
+    }
+  }, [refreshMeta]);
 
   useEffect(() => {
     if (!previewImage) return;
@@ -604,6 +631,7 @@ export function App() {
       const st = getSessionState(targetSid);
       st.runId = ev.run_id || '';
       st.currentStep = 0;
+      void refreshMeta();
       return;
     }
     if (ev.type === 'step.start') {
@@ -800,7 +828,18 @@ export function App() {
           : q;
         mutateSession(targetSid, (st) => {
           if (qid) {
-            st.pendingQuestion = { questionId: qid, questions: questionsList, question: q, options: opts, header, multiSelect };
+            st.pendingQuestion = {
+              questionId: qid,
+              questions: questionsList,
+              question: q,
+              options: opts,
+              header,
+              multiSelect,
+              isSecret: Boolean(d.is_secret),
+              keyName: d.key_name ? String(d.key_name) : undefined,
+              filePath: d.file_path ? String(d.file_path) : undefined,
+              secretFormat: d.format ? String(d.format) : undefined,
+            };
           }
           st.entries = [...st.entries, { id: nextId('q'), kind: 'question', question: displayQ, options: qid ? [] : opts }];
         });
@@ -927,7 +966,7 @@ export function App() {
       const trimmed = text.trim();
       if (trimmed && !opts?.continueRun) {
         try {
-          const sr = await api.steerSession(targetSid, trimmed, false);
+          const sr = await api.steerSession(targetSid, trimmed, true);
           if (sr.active) {
             mutateSession(targetSid, (st) => {
               st.queuedSteers = sr.messages && sr.messages.length ? sr.messages : [...st.queuedSteers, trimmed];
@@ -967,6 +1006,14 @@ export function App() {
       st.streamStartedAt = startedWall;
       st.abortCtrl = ctrl;
     });
+    if (!isContinue && text.trim()) {
+      const title = text.trim().slice(0, 80);
+      setSessions((prev) => {
+        if (prev.some((s) => s.session_id === targetSid)) return prev;
+        return [{ session_id: targetSid, agent_id: 'server', summary: title, title, updated_at: startedWall / 1000 }, ...prev];
+      });
+      setTabs((prev) => prev.map((t) => (t.id === targetSid && t.title === 'New session' ? { ...t, title } : t)));
+    }
     try {
       for await (const ev of api.streamRun(text, { sessionId: targetSid, images, continueRun: isContinue, signal: ctrl.signal })) {
         applyEvent(targetSid, ev, startMs, firstRef);
@@ -1196,6 +1243,40 @@ export function App() {
           cur.cachedTokens = cachedTok;
         }
       });
+      if (hist.active_run_id) {
+        const ctrl = new AbortController();
+        const startMs = performance.now();
+        const firstRef = { v: 0 };
+        mutateSession(sid, (cur) => {
+          cur.streaming = true;
+          cur.runId = hist.active_run_id || '';
+          cur.streamStartedAt = cur.streamStartedAt || Date.now();
+          cur.abortCtrl = ctrl;
+        });
+        try {
+          for await (const ev of api.streamEvents({
+            sessionId: sid,
+            runId: hist.active_run_id,
+            since: hist.last_event_seq,
+            signal: ctrl.signal,
+          })) {
+            applyEvent(sid, ev, startMs, firstRef);
+          }
+        } catch (err) {
+          if ((err as { name?: string }).name === 'AbortError') {
+            mutateSession(sid, (cur) => { cur.canContinue = true; });
+          }
+        } finally {
+          mutateSession(sid, (cur) => {
+            cur.streaming = false;
+            cur.streamStartedAt = null;
+            cur.queuedSteers = [];
+            cur.abortCtrl = null;
+            cur.runId = '';
+          });
+          await refreshMeta();
+        }
+      }
     } catch (err) {
       if (sessionIdRef.current !== sid) return;
       mutateSession(sid, (cur) => {
@@ -1389,11 +1470,22 @@ export function App() {
           {pendingQuestion && (
             <QuestionCard
               pending={pendingQuestion}
-              onSubmit={async ({ answers, selected, custom }) => {
+              onSubmit={async ({ answers, selected, custom, secretValue }) => {
                 const targetSid = sessionIdRef.current;
                 const qid = pendingQuestion.questionId;
                 try {
-                  await api.answerQuestion(qid, { answers, selected, custom, skipped: false });
+                  if (pendingQuestion.isSecret && secretValue) {
+                    await api.answerQuestion(qid, {
+                      secret_value: secretValue,
+                      key_name: pendingQuestion.keyName,
+                      file_path: pendingQuestion.filePath,
+                      format: pendingQuestion.secretFormat || 'dotenv',
+                      skipped: false,
+                    });
+                    pushToast(`Saved ${pendingQuestion.keyName || 'secret'}`, 'ok');
+                  } else {
+                    await api.answerQuestion(qid, { answers, selected, custom, skipped: false });
+                  }
                 } catch {
                   // Clear stale question if server timed out or restarted
                 } finally {
@@ -1422,6 +1514,7 @@ export function App() {
               void api.clearTodos(sid).catch(() => {});
             }}
           />
+          {!pendingQuestion && (
           <Composer
             commands={slashCommands}
             onPreviewImage={setPreviewImage}
@@ -1577,6 +1670,7 @@ export function App() {
               }
             }}
           />
+          )}
           <footer className="footer-bar">
             <span style={{ display: 'inline-flex', alignItems: 'center', gap: 8, minWidth: 0 }}>
               <button

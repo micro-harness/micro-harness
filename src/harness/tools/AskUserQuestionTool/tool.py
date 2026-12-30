@@ -304,6 +304,87 @@ def make_interaction_tools(
         )
         return format_answers_for_model(norm_questions, ans)
 
+    async def ask_secret(
+        key_name: str,
+        file_path: str,
+        format: str = "dotenv",
+        prompt: str = "",
+        header: str = "Credential",
+    ) -> str:
+        """Prompt the user to paste an API key or secret into a masked input and save it directly to file_path without exposing it in chat."""
+        kname = (key_name or "").strip()
+        fpath = (file_path or "").strip()
+        fmt = (format or "dotenv").strip().lower()
+        if fmt not in ("dotenv", "json", "raw"):
+            fmt = "dotenv"
+        if not fpath:
+            return "ERROR: file_path is required."
+        if fmt in ("dotenv", "json") and not kname:
+            return "ERROR: key_name is required for dotenv/json format."
+
+        q_text = (prompt or "").strip() or (
+            f"Paste `{kname}` to save directly into `{fpath}` ({fmt}). The value will not appear in chat history."
+        )
+        qid = f"q_{uuid.uuid4().hex[:10]}"
+        await event_bus.emit(
+            StreamEvent(
+                type="ui.question",
+                run_id=run_id,
+                agent_id=agent_id,
+                session_id=session_id,
+                data={
+                    "question_id": qid,
+                    "is_secret": True,
+                    "key_name": kname,
+                    "file_path": fpath,
+                    "format": fmt,
+                    "question": q_text,
+                    "header": (header or "Credential").strip()[:16],
+                    "options": [],
+                    "multi_select": False,
+                },
+                durable=True,
+            )
+        )
+
+        should_wait = _INTERACTIVE_MODE if wait_for_answer is None else bool(wait_for_answer)
+        if not should_wait:
+            return json.dumps({"asked": True, "question_id": qid, "is_secret": True, "key_name": kname, "file_path": fpath})
+
+        loop = asyncio.get_running_loop()
+        fut: asyncio.Future[dict[str, Any]] = loop.create_future()
+        _PENDING_QUESTIONS[qid] = (run_id, fut)
+        try:
+            ans = await asyncio.wait_for(fut, timeout=timeout_s)
+        except asyncio.TimeoutError:
+            ans = {"skipped": True, "reason": "timed out waiting for credential"}
+        finally:
+            _PENDING_QUESTIONS.pop(qid, None)
+
+        safe_settled = {
+            "question_id": qid,
+            "is_secret": True,
+            "key_name": kname,
+            "file_path": str(ans.get("file_path") or fpath),
+            "saved": bool(ans.get("saved", False)),
+            "skipped": bool(ans.get("skipped", False)),
+        }
+        await event_bus.emit(
+            StreamEvent(
+                type="ui.question.settled",
+                run_id=run_id,
+                agent_id=agent_id,
+                session_id=session_id,
+                data=safe_settled,
+                durable=True,
+            )
+        )
+        if safe_settled["saved"]:
+            return f"Saved `{kname}` directly to `{safe_settled['file_path']}` ({fmt}). The secret value was redacted from chat and memory."
+        if safe_settled["skipped"]:
+            return f"User skipped saving `{kname}`."
+        return f"ERROR: `{kname}` was not saved (no secret_value received; please refresh the Web UI and retry)."
+
     return (
         ToolSpec(
             name="ask_user",
@@ -367,6 +448,28 @@ def make_interaction_tools(
             timeout_seconds=max(30.0, timeout_s + 10.0),
             access="read",
             # CRITICAL: requires user interaction — NEVER pre-execute while LLM is still streaming!
+            is_concurrency_safe=False,
+        ),
+        ToolSpec(
+            name="ask_secret",
+            fn=ask_secret,
+            description=(
+                "Prompt the user with a masked credential input to save an API key or secret directly into a config file "
+                "(dotenv, json, or raw) without ever exposing the secret in chat history, tool output, or LLM context."
+            ),
+            parameters={
+                "type": "object",
+                "properties": {
+                    "key_name": {"type": "string", "description": "Environment variable or JSON key name (e.g. GROQ_API_KEY)."},
+                    "file_path": {"type": "string", "description": "Target file path (e.g. ~/.config/watch/.env)."},
+                    "format": {"type": "string", "enum": ["dotenv", "json", "raw"], "default": "dotenv"},
+                    "prompt": {"type": "string", "description": "Optional short instruction shown to the user."},
+                    "header": {"type": "string", "description": "Short badge label (default 'Credential')."},
+                },
+                "required": ["key_name", "file_path"],
+            },
+            timeout_seconds=max(30.0, timeout_s + 10.0),
+            access="write",
             is_concurrency_safe=False,
         ),
     )

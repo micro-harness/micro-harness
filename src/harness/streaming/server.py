@@ -409,6 +409,9 @@ class SSEServer:
                 from ..providers.catalog import resolve_context_window
                 from ..providers.transports import resolve_model_efforts
 
+                from ..perception.mirage import get_mirage_fallback_status
+
+                fb_status = get_mirage_fallback_status()
                 efforts_t, default_eff = resolve_model_efforts(model_spec)
                 await self._send_json(
                     writer,
@@ -421,6 +424,8 @@ class SSEServer:
                         "supported_efforts": list(efforts_t),
                         "default_effort": default_eff,
                         "mirage_enabled": self.runtime.mirage.enabled,
+                        "mirage_installed": bool(fb_status["cactus"]),
+                        "fallback_status": fb_status,
                         "time_context": self.runtime._time_context is not None,
                         "genui_enabled": bool(self.runtime._enable_genui),
                         "recaps_enabled": bool(self.recaps_enabled),
@@ -462,6 +467,9 @@ class SSEServer:
                 from ..providers.catalog import resolve_context_window
                 from ..providers.transports import resolve_model_efforts
 
+                from ..perception.mirage import get_mirage_fallback_status
+
+                fb_status = get_mirage_fallback_status()
                 efforts_t, default_eff = resolve_model_efforts(model_spec)
                 await self._send_json(
                     writer,
@@ -475,9 +483,70 @@ class SSEServer:
                         "supported_efforts": list(efforts_t),
                         "default_effort": default_eff,
                         "mirage_enabled": self.runtime.mirage.enabled,
+                        "mirage_installed": bool(fb_status["cactus"]),
+                        "fallback_status": fb_status,
                         "time_context": self.runtime._time_context is not None,
                         "genui_enabled": bool(self.runtime._enable_genui),
                         "recaps_enabled": bool(self.recaps_enabled),
+                    },
+                )
+                return
+
+            if method == "POST" and path == "/mirage/install":
+                import sys as _sys
+                from ..perception.mirage import get_mirage_fallback_status
+
+                logs: list[str] = []
+                ok_all = True
+                proc = await asyncio.create_subprocess_exec(
+                    _sys.executable,
+                    "-m",
+                    "pip",
+                    "install",
+                    "-U",
+                    "cactus-compute",
+                    "pillow",
+                    stdout=asyncio.subprocess.PIPE,
+                    stderr=asyncio.subprocess.STDOUT,
+                )
+                out_b, _ = await proc.communicate()
+                logs.append(out_b.decode("utf-8", errors="replace")[-1500:])
+                if proc.returncode != 0:
+                    ok_all = False
+
+                tinyasr_ok = True
+                tinyasr_error = ""
+                watch_setup = pathlib.Path(__file__).resolve().parents[1] / "builtin_skills" / "watch" / "scripts" / "setup.py"
+                if watch_setup.is_file():
+                    proc2 = await asyncio.create_subprocess_exec(
+                        _sys.executable,
+                        str(watch_setup),
+                        "--backend",
+                        "tinyasr",
+                        "--detail",
+                        "balanced",
+                        stdout=asyncio.subprocess.PIPE,
+                        stderr=asyncio.subprocess.STDOUT,
+                    )
+                    out2_b, _ = await proc2.communicate()
+                    out2_txt = out2_b.decode("utf-8", errors="replace")[-1500:]
+                    logs.append(out2_txt)
+                    if proc2.returncode != 0:
+                        tinyasr_ok = False
+                        tinyasr_error = out2_txt.strip().splitlines()[-1] if out2_txt.strip() else "tinyasr setup failed"
+
+                self.runtime.mirage.refresh_processor()
+                fb_status = get_mirage_fallback_status()
+                await self._send_json(
+                    writer,
+                    "200 OK" if ok_all else "500 Internal Server Error",
+                    {
+                        "ok": ok_all,
+                        "mirage_installed": bool(fb_status["cactus"]),
+                        "fallback_status": fb_status,
+                        "tinyasr_ok": tinyasr_ok,
+                        "tinyasr_error": tinyasr_error,
+                        "log": "\n".join(logs),
                     },
                 )
                 return
@@ -919,6 +988,45 @@ class SSEServer:
                     }
                 if isinstance(payload.get("annotations"), dict):
                     ans["annotations"] = payload["annotations"]
+                secret_val = payload.get("secret_value")
+                if isinstance(secret_val, str) and secret_val.strip():
+                    key_name = str(payload.get("key_name") or "").strip()
+                    raw_fp = str(payload.get("file_path") or "").strip()
+                    fmt = str(payload.get("format") or "dotenv").strip().lower()
+                    if not raw_fp:
+                        await self._send_json(writer, "400 Bad Request", {"error": "file_path required for secret"})
+                        return
+                    target_fp = pathlib.Path(raw_fp).expanduser()
+                    target_fp.parent.mkdir(parents=True, exist_ok=True)
+                    clean_secret = secret_val.strip()
+                    if fmt == "json":
+                        existing_obj: dict[str, Any] = {}
+                        if target_fp.is_file():
+                            try:
+                                parsed_j = json.loads(target_fp.read_text(encoding="utf-8"))
+                                if isinstance(parsed_j, dict):
+                                    existing_obj = parsed_j
+                            except Exception:
+                                existing_obj = {}
+                        if key_name:
+                            existing_obj[key_name] = clean_secret
+                        target_fp.write_text(json.dumps(existing_obj, indent=2) + "\n", encoding="utf-8")
+                    elif fmt == "raw":
+                        target_fp.write_text(clean_secret + "\n", encoding="utf-8")
+                    else:
+                        from ..providers.oauth import upsert_dotenv_values
+
+                        if not key_name:
+                            await self._send_json(writer, "400 Bad Request", {"error": "key_name required for dotenv"})
+                            return
+                        upsert_dotenv_values(target_fp, {key_name: clean_secret})
+                    ans = {
+                        "saved": True,
+                        "key_name": key_name,
+                        "file_path": str(target_fp),
+                        "format": fmt,
+                        "skipped": False,
+                    }
                 ok = resolve_pending_question(qid, ans)
                 await self._send_json(writer, "200 OK", {"ok": ok, "question_id": qid})
                 return
@@ -952,6 +1060,8 @@ class SSEServer:
                         continue
                     writer.write(encode_sse(ev))
                     await writer.drain()
+                    if run_id and ev.run_id == run_id and ev.type in ("run.end", "error"):
+                        break
                 return
 
             if method == "POST" and path == "/runs/stream":
@@ -1000,6 +1110,7 @@ class SSEServer:
                     run_id=run_id,
                     images=parsed_images or None,
                     continue_run=continue_run,
+                    detach_on_close=True,
                 ):
                     writer.write(encode_sse(ev))
                     await writer.drain()

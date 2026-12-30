@@ -183,10 +183,14 @@ async def _stream_sse_lines(
                 for stale_try in range(2):
                     conn, reused = _HTTP_POOL.acquire(scheme, host, port, timeout)
                     try:
+                        if reused and conn.sock is not None:
+                            conn.sock.settimeout(min(timeout, 30.0))
                         conn.request("POST", target, body=body_bytes, headers=req_headers)
                         resp = conn.getresponse()
+                        if conn.sock is not None:
+                            conn.sock.settimeout(timeout)
                         break
-                    except (http.client.RemoteDisconnected, http.client.BadStatusLine, ConnectionResetError, BrokenPipeError):
+                    except (http.client.RemoteDisconnected, http.client.BadStatusLine, ConnectionResetError, BrokenPipeError, TimeoutError):
                         try:
                             conn.close()
                         except Exception:
@@ -586,7 +590,7 @@ class OpenAICompatTransport(_BaseTransport):
         *,
         api_key: str | None = None,
         base_url: str | None = None,
-        timeout: float = 600.0,
+        timeout: float = 90.0,
     ) -> None:
         self.profile = profile
         self.model_id = model_id
@@ -623,12 +627,14 @@ class OpenAICompatTransport(_BaseTransport):
                 if isinstance(m.metadata, dict) and m.metadata.get("reasoning_content"):
                     entry["reasoning_content"] = m.metadata["reasoning_content"]
                 out.append(entry)
-            elif m.images:
+            elif m.images or m.videos:
                 blocks: list[dict[str, Any]] = []
                 if m.content:
                     blocks.append({"type": "text", "text": m.content})
                 for url in m.images:
                     blocks.append({"type": "image_url", "image_url": {"url": url}})
+                for url in m.videos:
+                    blocks.append({"type": "video_url", "video_url": {"url": url}})
                 out.append({"role": str(m.role), "content": blocks})
             else:
                 out.append({"role": str(m.role), "content": m.content})
@@ -699,7 +705,7 @@ class AnthropicMessagesTransport(_BaseTransport):
         *,
         api_key: str | None = None,
         base_url: str | None = None,
-        timeout: float = 600.0,
+        timeout: float = 90.0,
     ) -> None:
         self.profile = profile
         self.model_id = model_id
@@ -837,7 +843,7 @@ class GoogleGenAITransport(_BaseTransport):
         *,
         api_key: str | None = None,
         base_url: str | None = None,
-        timeout: float = 600.0,
+        timeout: float = 90.0,
     ) -> None:
         self.profile = profile
         self.model_id = model_id
@@ -911,7 +917,7 @@ class OpenAICodexResponsesTransport(_BaseTransport):
         *,
         api_key: str | None = None,
         base_url: str | None = None,
-        timeout: float = 600.0,
+        timeout: float = 90.0,
     ) -> None:
         self.profile = profile
         self.model_id = model_id
@@ -987,6 +993,8 @@ class OpenAICodexResponsesTransport(_BaseTransport):
                 parts.append({"type": "input_text", "text": m.content})
             for url in m.images or ():
                 parts.append({"type": "input_image", "image_url": url})
+            for url in m.videos or ():
+                parts.append({"type": "input_video", "video_url": url})
             if not parts:
                 parts.append({"type": "input_text", "text": ""})
             inp.append({"type": "message", "role": "user", "content": parts})

@@ -24,6 +24,10 @@ export interface PendingQuestionState {
   options: string[];
   header?: string;
   multiSelect?: boolean;
+  isSecret?: boolean;
+  keyName?: string;
+  filePath?: string;
+  secretFormat?: string;
 }
 
 function parseRecommended(raw: string): { label: string; recommended: boolean } {
@@ -39,7 +43,7 @@ export function QuestionCard({
   onSkip,
 }: {
   pending: PendingQuestionState;
-  onSubmit: (payload: { answers: Record<string, string>; selected: string[]; custom: string }) => Promise<void> | void;
+  onSubmit: (payload: { answers: Record<string, string>; selected: string[]; custom: string; secretValue?: string }) => Promise<void> | void;
   onSkip: () => Promise<void> | void;
 }) {
   const questions: StructuredQuestion[] =
@@ -57,12 +61,18 @@ export function QuestionCard({
   const [stepIdx, setStepIdx] = useState(0);
   const [selectedByQ, setSelectedByQ] = useState<Record<number, string[]>>({});
   const [otherByQ, setOtherByQ] = useState<Record<number, string>>({});
+  const [secretInput, setSecretInput] = useState('');
+  const [showSecret, setShowSecret] = useState(false);
+  const [collapsed, setCollapsed] = useState(false);
   const [busy, setBusy] = useState(false);
 
   useEffect(() => {
     setStepIdx(0);
     setSelectedByQ({});
     setOtherByQ({});
+    setSecretInput('');
+    setShowSecret(false);
+    setCollapsed(false);
     setBusy(false);
   }, [pending.questionId]);
 
@@ -137,51 +147,158 @@ export function QuestionCard({
     <div
       style={{
         margin: '0 auto 10px',
-        width: '100%',
+        width: 'calc(100% - 32px)',
         maxWidth: 820,
+        maxHeight: collapsed ? 'auto' : '44vh',
+        overflowY: collapsed ? 'visible' : 'auto',
+        flexShrink: 0,
         border: '1px solid #262626',
-        borderRadius: 14,
+        borderRadius: 12,
         background: '#0a0a0a',
-        padding: '14px 16px',
-        boxShadow: '0 10px 28px rgba(0, 0, 0, 0.5)',
+        padding: collapsed ? '8px 14px' : '12px 14px',
+        boxShadow: '0 8px 24px rgba(0, 0, 0, 0.45)',
       }}
     >
-      {/* Header / multi-question tabs */}
-      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, marginBottom: 8, flexWrap: 'wrap' }}>
+      {/* Header / multi-question tabs + dock collapse */}
+      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, marginBottom: collapsed ? 0 : 8, flexWrap: 'wrap' }}>
         <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
-          {questions.map((q, idx) => {
-            const done = buildAnswerForIndex(idx).length > 0;
-            const current = idx === stepIdx;
-            return (
-              <button
-                key={`${q.header}-${idx}`}
-                type="button"
-                onClick={() => setStepIdx(idx)}
-                style={{
-                  fontFamily: 'var(--font-mono)',
-                  fontSize: 11,
-                  fontWeight: 600,
-                  padding: '3px 9px',
-                  borderRadius: 999,
-                  border: `1px solid ${current ? '#22c55e' : done ? '#14532d' : '#262626'}`,
-                  background: current ? '#0c2919' : done ? 'rgba(34, 197, 94, 0.08)' : '#141414',
-                  color: current ? '#4ade80' : done ? '#86efac' : '#9ca3af',
-                  cursor: 'pointer',
-                }}
-              >
-                {done ? '✓ ' : ''}{q.header || `Q${idx + 1}`}
-              </button>
-            );
-          })}
+          {pending.isSecret ? (
+            <span
+              style={{
+                fontFamily: 'var(--font-mono)',
+                fontSize: 11,
+                fontWeight: 600,
+                padding: '3px 9px',
+                borderRadius: 999,
+                border: '1px solid #22c55e',
+                background: '#0c2919',
+                color: '#4ade80',
+              }}
+            >
+              {pending.header || 'Credential'} · {pending.keyName || 'SECRET'}
+            </span>
+          ) : (
+            questions.map((q, idx) => {
+              const done = buildAnswerForIndex(idx).length > 0;
+              const current = idx === stepIdx;
+              return (
+                <button
+                  key={`${q.header}-${idx}`}
+                  type="button"
+                  onClick={() => { setCollapsed(false); setStepIdx(idx); }}
+                  style={{
+                    fontFamily: 'var(--font-mono)',
+                    fontSize: 11,
+                    fontWeight: 600,
+                    padding: '3px 9px',
+                    borderRadius: 999,
+                    border: `1px solid ${current ? '#22c55e' : done ? '#14532d' : '#262626'}`,
+                    background: current ? '#0c2919' : done ? 'rgba(34, 197, 94, 0.08)' : '#141414',
+                    color: current ? '#4ade80' : done ? '#86efac' : '#9ca3af',
+                    cursor: 'pointer',
+                  }}
+                >
+                  {done ? '✓ ' : ''}{q.header || `Q${idx + 1}`}
+                </button>
+              );
+            })
+          )}
+          {collapsed && (
+            <span style={{ fontSize: 12, color: '#d1d5db', maxWidth: 420, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+              {activeQ.question}
+            </span>
+          )}
         </div>
-        <span style={{ fontFamily: 'var(--font-mono)', fontSize: 11, color: '#9ca3af' }}>
-          {activeQ.multiSelect ? 'Multi-select · pick one or more' : 'Pick an option or type Other'}
-        </span>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+          {!collapsed && !pending.isSecret && (
+            <span style={{ fontFamily: 'var(--font-mono)', fontSize: 11, color: '#9ca3af' }}>
+              {activeQ.multiSelect ? 'Multi-select' : 'Pick an option or type Other'}
+            </span>
+          )}
+          <button
+            type="button"
+            className="pill-btn"
+            onClick={() => setCollapsed((v) => !v)}
+            style={{ fontSize: 11, padding: '2px 8px' }}
+          >
+            {collapsed ? 'Expand' : 'Minimize'}
+          </button>
+        </div>
       </div>
 
-      <div style={{ fontSize: 14, fontWeight: 500, color: '#ffffff', lineHeight: 1.5, marginBottom: 10 }}>
-        {activeQ.question}
-      </div>
+      {!collapsed && (
+        <>
+          <div style={{ fontSize: 13.5, fontWeight: 500, color: '#ffffff', lineHeight: 1.45, marginBottom: 8 }}>
+            {activeQ.question}
+          </div>
+
+          {pending.isSecret ? (
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+              {pending.filePath && (
+                <div style={{ fontFamily: 'var(--font-mono)', fontSize: 11, color: '#9ca3af' }}>
+                  Saves directly to <code>{pending.filePath}</code> ({pending.secretFormat || 'dotenv'}) without entering chat history.
+                </div>
+              )}
+              <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
+                <input
+                  className="field-input"
+                  type={showSecret ? 'text' : 'password'}
+                  value={secretInput}
+                  disabled={busy}
+                  autoFocus
+                  onChange={(e) => setSecretInput(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter' && secretInput.trim() && !busy) {
+                      e.preventDefault();
+                      setBusy(true);
+                      Promise.resolve(onSubmit({ answers: {}, selected: [], custom: '', secretValue: secretInput.trim() })).finally(() => setBusy(false));
+                    }
+                  }}
+                  placeholder={`Paste ${pending.keyName || 'API key / secret'}...`}
+                  style={{ flex: 1, background: '#111111', borderColor: '#262626', color: '#ffffff' }}
+                />
+                <button
+                  type="button"
+                  className="pill-btn"
+                  onClick={() => setShowSecret((v) => !v)}
+                  style={{ fontSize: 11, padding: '6px 10px' }}
+                >
+                  {showSecret ? 'Hide' : 'Show'}
+                </button>
+                <button
+                  type="button"
+                  className="pill-btn"
+                  disabled={busy}
+                  onClick={() => void handleSkip()}
+                  style={{ fontSize: 11.5, padding: '6px 11px' }}
+                >
+                  Skip
+                </button>
+                <button
+                  type="button"
+                  disabled={!secretInput.trim() || busy}
+                  onClick={() => {
+                    if (!secretInput.trim() || busy) return;
+                    setBusy(true);
+                    Promise.resolve(onSubmit({ answers: {}, selected: [], custom: '', secretValue: secretInput.trim() })).finally(() => setBusy(false));
+                  }}
+                  style={{
+                    fontSize: 11.5,
+                    padding: '6px 13px',
+                    borderRadius: 8,
+                    border: 'none',
+                    background: secretInput.trim() ? '#22c55e' : '#262626',
+                    color: secretInput.trim() ? '#000000' : '#6b7280',
+                    fontWeight: 600,
+                    cursor: secretInput.trim() ? 'pointer' : 'default',
+                  }}
+                >
+                  {busy ? 'Saving...' : 'Save & Continue'}
+                </button>
+              </div>
+            </div>
+          ) : (
+            <>
 
       {activeQ.options.length > 0 && (
         <div style={{ display: 'flex', flexDirection: 'column', gap: 6, marginBottom: 10 }}>
@@ -326,6 +443,10 @@ export function QuestionCard({
           </button>
         )}
       </div>
+            </>
+          )}
+        </>
+      )}
     </div>
   );
 }

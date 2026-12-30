@@ -7,6 +7,7 @@
 from __future__ import annotations
 
 import ast
+import base64
 import json
 import pathlib
 import re
@@ -14,6 +15,16 @@ from typing import Any
 
 from ..base import ToolSpec
 from ..shared.fs_helpers import FileReadTracker, _resolve
+
+_IMAGE_EXTS = {".png", ".jpg", ".jpeg", ".webp", ".gif"}
+_MAX_IMAGE_READ_BYTES = 20 * 1024 * 1024
+_VIDEO_EXTS = {
+    ".mp4": "video/mp4",
+    ".webm": "video/webm",
+    ".mov": "video/quicktime",
+    ".mkv": "video/x-matroska",
+}
+_MAX_VIDEO_READ_BYTES = 25 * 1024 * 1024
 
 
 def make_file_read_tools(
@@ -32,8 +43,8 @@ def make_file_read_tools(
         end_line: int = 2000,
         offset: int | None = None,
         limit: int | None = None,
-    ) -> str:
-        """Read a UTF-8 text file with 1-indexed inclusive line numbers (supports start_line/end_line or offset/limit)."""
+    ) -> str | dict[str, Any]:
+        """Read a UTF-8 text file (with 1-indexed line numbers), an image file, or a video file (`.mp4`, `.webm`, `.mov`, `.mkv`)."""
         target = _resolve(root, path)
         if not target.is_file():
             raise FileNotFoundError(f"File not found: {path}")
@@ -42,6 +53,39 @@ def make_file_read_tools(
             fsize = target.stat().st_size
         except OSError:
             fsize = 0
+        if target.suffix.lower() in _IMAGE_EXTS:
+            if fsize > _MAX_IMAGE_READ_BYTES:
+                mb = fsize / (1024 * 1024)
+                return f"ERROR: Image file ({mb:.1f}MB) exceeds maximum allowed size (20MB): {path}"
+            raw_bytes = target.read_bytes()
+            if len(raw_bytes) == 0:
+                return f"File exists but has empty contents: {path}"
+            from ...perception.mirage import detect_image_info
+
+            info = detect_image_info(raw_bytes)
+            mime = str(info.get("mime_type") or "image/png")
+            b64 = base64.b64encode(raw_bytes).decode("ascii")
+            data_url = f"data:{mime};base64,{b64}"
+            dims = f" {info['width']}x{info['height']}" if info.get("width") and info.get("height") else ""
+            return {
+                "content": f"Loaded image {path} ({info.get('format', 'image')}{dims}, {len(raw_bytes):,} bytes).",
+                "images": [data_url],
+            }
+        if target.suffix.lower() in _VIDEO_EXTS:
+            if fsize > _MAX_VIDEO_READ_BYTES:
+                mb = fsize / (1024 * 1024)
+                return f"ERROR: Video file ({mb:.1f}MB) exceeds maximum allowed size (25MB): {path}"
+            raw_bytes = target.read_bytes()
+            if len(raw_bytes) == 0:
+                return f"File exists but has empty contents: {path}"
+            ext = target.suffix.lower()
+            mime = _VIDEO_EXTS[ext]
+            b64 = base64.b64encode(raw_bytes).decode("ascii")
+            data_url = f"data:{mime};base64,{b64}"
+            return {
+                "content": f"Loaded video {path} ({ext[1:]}, {len(raw_bytes):,} bytes).",
+                "videos": [data_url],
+            }
         explicit_slice = (offset is not None) or (limit is not None) or (start_line != 1) or (end_line != 2000)
         if fsize > _MAX_UNBOUNDED_READ_BYTES and not explicit_slice:
             mb = fsize / (1024 * 1024)

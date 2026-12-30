@@ -12,7 +12,7 @@ WORKDIR /app
 
 RUN groupadd -r harness && useradd -r -g harness -d /app -s /sbin/nologin harness
 
-COPY pyproject.toml LICENSE README.md SOUL.md personality.yaml ./
+COPY pyproject.toml LICENSE README.md personality.yaml ./
 COPY src ./src
 
 RUN pip install --no-deps . \

@@ -55,6 +55,8 @@ class ToolResult:
     error: str | None = None
     spill_ref: str | None = None
     truncated: bool = False
+    images: list[str] = field(default_factory=list)
+    videos: list[str] = field(default_factory=list)
     metadata: dict[str, Any] = field(default_factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
@@ -70,6 +72,10 @@ class ToolResult:
             data["spill_ref"] = self.spill_ref
         if self.truncated:
             data["truncated"] = True
+        if self.images:
+            data["image_count"] = len(self.images)
+        if self.videos:
+            data["video_count"] = len(self.videos)
         return data
 
 
@@ -81,6 +87,7 @@ class Message:
     tool_call_id: str | None = None
     name: str | None = None
     images: list[str] = field(default_factory=list)
+    videos: list[str] = field(default_factory=list)
     metadata: dict[str, Any] = field(default_factory=dict)
     created_at: float = field(default_factory=time.time)
 
@@ -94,6 +101,8 @@ class Message:
             d["name"] = self.name
         if self.images:
             d["images"] = list(self.images)
+        if self.videos:
+            d["videos"] = list(self.videos)
         return d
 
     @classmethod
@@ -105,6 +114,7 @@ class Message:
             else []
         )
         raw_imgs = data.get("images")
+        raw_vids = data.get("videos")
         raw_meta = data.get("metadata")
         return cls(
             role=Role(data["role"]),
@@ -113,6 +123,7 @@ class Message:
             tool_call_id=data.get("tool_call_id"),
             name=data.get("name"),
             images=list(raw_imgs) if raw_imgs else [],
+            videos=list(raw_vids) if raw_vids else [],
             metadata=dict(raw_meta) if raw_meta else {},
             created_at=float(data.get("created_at", time.time())),
         )

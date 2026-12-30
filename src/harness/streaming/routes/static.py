@@ -75,13 +75,13 @@ def resolve_web_dist_dir(explicit: str | pathlib.Path | None = None) -> pathlib.
         candidates.append(pathlib.Path(env_dir))
 
     here = pathlib.Path(__file__).resolve()
-    # 1) Packaged inside wheel: src/harness/web_dist/
-    candidates.append(here.parents[2] / "web_dist")
-    # 2) Local repo checkout: <repo>/web-app/dist/
+    # 1) Local repo checkout: <repo>/web-app/dist/ (freshest during dev)
     if len(here.parents) > 4:
         candidates.append(here.parents[4] / "web-app" / "dist")
-    # 3) Current working directory checkout
+    # 2) Current working directory checkout
     candidates.append(pathlib.Path.cwd() / "web-app" / "dist")
+    # 3) Packaged inside wheel: src/harness/web_dist/
+    candidates.append(here.parents[2] / "web_dist")
 
     for cand in candidates:
         try:

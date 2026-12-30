@@ -144,7 +144,16 @@ class ToolRegistry:
                     )
                     if inspect.isawaitable(res):
                         res = await asyncio.wait_for(res, timeout=spec.timeout_seconds)
-                text = res if isinstance(res, str) else str(res)
+                images: list[str] = []
+                videos: list[str] = []
+                if isinstance(res, ToolResult):
+                    return res
+                if isinstance(res, dict) and "content" in res and ("images" in res or "videos" in res):
+                    text = str(res["content"])
+                    images = [str(u) for u in (res.get("images") or []) if u]
+                    videos = [str(u) for u in (res.get("videos") or []) if u]
+                else:
+                    text = res if isinstance(res, str) else str(res)
                 if cache_key is not None and cache_mtime:
                     self._read_cache[cache_key] = cache_mtime
                 elif tc.name in ("write_file", "edit_file", "multi_edit"):
@@ -157,6 +166,8 @@ class ToolRegistry:
                     call_id=tc.id,
                     name=tc.name,
                     content=text,
+                    images=images,
+                    videos=videos,
                     ok=True,
                     spill_ref=spill_ref,
                     truncated=truncated,

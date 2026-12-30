@@ -378,10 +378,27 @@ class Runtime:
         if pid == "mock":
             return False
         profile = get_provider(pid)
-        if profile is None:
+        if profile is not None:
+            mspec = profile.models.get(mid)
+            if mspec is not None:
+                return bool(mspec.supports_image)
+        low = mid.lower()
+        return any(k in low for k in ("nemotron-3.5-super", "-vl-", "gemini-2.5", "gemini-3", "gpt-4o", "gpt-5", "claude-3", "claude-4"))
+
+    def model_supports_video(self, model_spec: Any) -> bool:
+        if not isinstance(model_spec, str):
+            return bool(getattr(model_spec, "supports_video", False))
+        from ..providers.catalog import get_provider, parse_model_spec
+
+        pid, mid = parse_model_spec(model_spec)
+        if pid == "mock":
             return False
-        mspec = profile.models.get(mid)
-        return bool(mspec.supports_image) if mspec is not None else False
+        profile = get_provider(pid)
+        if profile is not None:
+            mspec = profile.models.get(mid)
+            if mspec is not None:
+                return bool(mspec.supports_video)
+        return any(k in mid.lower() for k in ("nemotron-3.5-super", "gemini-2.5", "gemini-3"))
 
     @property
     def spill(self) -> Any:
@@ -628,6 +645,9 @@ class Runtime:
         from .skills import SkillRegistry
 
         skill_entries: list[tuple[pathlib.Path, str]] = []
+        builtin_skills = pathlib.Path(__file__).resolve().parent.parent / "builtin_skills"
+        if builtin_skills.is_dir():
+            skill_entries.append((builtin_skills, ""))
         if self._workspace_root is not None:
             for rel in (".mh/skills", ".claude/skills", ".agents/skills", "skills"):
                 cand = self._workspace_root / rel
@@ -969,11 +989,37 @@ class Runtime:
             s.name for s in tools._tools.values() if s.defer_loading and s.name not in tools._activated_deferred
         )
 
+        _supports_img_live = self.model_supports_image(agent.model)
+        _supports_vid_live = self.model_supports_video(agent.model)
+        ctx.variables["_use_mirage"] = self.mirage.should_use_mirage(model_supports_image=_supports_img_live)
+        ctx.variables["_mirage_pipeline"] = self.mirage
+        ctx.variables["_supports_video"] = _supports_vid_live
+        if _supports_img_live and not ctx.variables["_use_mirage"]:
+            ctx.add_message(
+                Message(
+                    role=Role.USER,
+                    content="<system-reminder>\nActive model supports direct image input. Use `read_file(path)` to inspect images (`.png`, `.jpg`, `.jpeg`, `.webp`, `.gif`) or video contact sheets directly.\n</system-reminder>",
+                )
+            )
+        if _supports_vid_live:
+            ctx.add_message(
+                Message(
+                    role=Role.USER,
+                    content="<system-reminder>\nActive model supports direct video input. Use `read_file(path)` to inspect video files (`.mp4`, `.webm`, `.mov`, `.mkv`, up to 25MB) directly.\n</system-reminder>",
+                )
+            )
+
+        await ctx.emit(
+            "run.start",
+            {"prompt": "" if continue_run else prompt, "architecture": getattr(arch, "name", str(arch)), "continue": continue_run},
+            durable=True,
+        )
+
         user_images: list[str] = []
         mirage_blocks: list[str] = []
         if images and not continue_run:
-            supports_img = self.model_supports_image(agent.model)
-            use_mirage = self.mirage.should_use_mirage(model_supports_image=supports_img)
+            supports_img = _supports_img_live
+            use_mirage = ctx.variables["_use_mirage"]
             for img in images:
                 if use_mirage:
                     mres = await self.mirage.process(
@@ -1034,12 +1080,6 @@ class Runtime:
         )
         ctx.variables["_deferred_tools"] = sorted(
             s.name for s in tools._tools.values() if s.defer_loading and s.name not in tools._activated_deferred
-        )
-
-        await ctx.emit(
-            "run.start",
-            {"prompt": "" if continue_run else prompt, "architecture": getattr(arch, "name", str(arch)), "continue": continue_run},
-            durable=True,
         )
 
         try:
@@ -1107,6 +1147,7 @@ class Runtime:
         client_time_zone: str | None = None,
         images: list[Any] | None = None,
         continue_run: bool = False,
+        detach_on_close: bool = False,
     ) -> AsyncIterator[StreamEvent]:
         """Run `agent` concurrently and yield live StreamEvents as they emit."""
         rid = run_id or new_id("run")
@@ -1164,6 +1205,11 @@ class Runtime:
                 await queue.put(None)
 
         task = asyncio.create_task(_runner())
+        if detach_on_close:
+            if not hasattr(self, "_detached_tasks"):
+                self._detached_tasks: set[asyncio.Task[None]] = set()
+            self._detached_tasks.add(task)
+            task.add_done_callback(self._detached_tasks.discard)
         try:
             while True:
                 item = await queue.get()
@@ -1172,7 +1218,7 @@ class Runtime:
                 yield item
         finally:
             unsub()
-            if not task.done():
+            if not detach_on_close and not task.done():
                 self.cancel(rid)
                 await asyncio.gather(task, return_exceptions=True)
 

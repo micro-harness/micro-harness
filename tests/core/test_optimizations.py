@@ -195,7 +195,7 @@ async def test_ask_user_question_full_flow_and_validation() -> None:
     from harness.tools.interaction import make_interaction_tools, resolve_pending_question
 
     eb = EventBus()
-    (ask_spec,) = make_interaction_tools(
+    (ask_spec, _secret_spec) = make_interaction_tools(
         event_bus=eb,
         run_id="r_q1",
         agent_id="a1",
