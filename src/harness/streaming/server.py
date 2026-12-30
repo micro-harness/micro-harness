@@ -496,8 +496,6 @@ class SSEServer:
                 import sys as _sys
                 from ..perception.mirage import get_mirage_fallback_status
 
-                logs: list[str] = []
-                ok_all = True
                 proc = await asyncio.create_subprocess_exec(
                     _sys.executable,
                     "-m",
@@ -510,31 +508,7 @@ class SSEServer:
                     stderr=asyncio.subprocess.STDOUT,
                 )
                 out_b, _ = await proc.communicate()
-                logs.append(out_b.decode("utf-8", errors="replace")[-1500:])
-                if proc.returncode != 0:
-                    ok_all = False
-
-                tinyasr_ok = True
-                tinyasr_error = ""
-                watch_setup = pathlib.Path(__file__).resolve().parents[1] / "builtin_skills" / "watch" / "scripts" / "setup.py"
-                if watch_setup.is_file():
-                    proc2 = await asyncio.create_subprocess_exec(
-                        _sys.executable,
-                        str(watch_setup),
-                        "--backend",
-                        "tinyasr",
-                        "--detail",
-                        "balanced",
-                        stdout=asyncio.subprocess.PIPE,
-                        stderr=asyncio.subprocess.STDOUT,
-                    )
-                    out2_b, _ = await proc2.communicate()
-                    out2_txt = out2_b.decode("utf-8", errors="replace")[-1500:]
-                    logs.append(out2_txt)
-                    if proc2.returncode != 0:
-                        tinyasr_ok = False
-                        tinyasr_error = out2_txt.strip().splitlines()[-1] if out2_txt.strip() else "tinyasr setup failed"
-
+                ok_all = proc.returncode == 0
                 self.runtime.mirage.refresh_processor()
                 fb_status = get_mirage_fallback_status()
                 await self._send_json(
@@ -544,9 +518,42 @@ class SSEServer:
                         "ok": ok_all,
                         "mirage_installed": bool(fb_status["cactus"]),
                         "fallback_status": fb_status,
-                        "tinyasr_ok": tinyasr_ok,
-                        "tinyasr_error": tinyasr_error,
-                        "log": "\n".join(logs),
+                        "log": out_b.decode("utf-8", errors="replace")[-1500:],
+                    },
+                )
+                return
+
+            if method == "POST" and path == "/tinyasr/install":
+                import sys as _sys
+                from ..perception.mirage import get_mirage_fallback_status
+
+                watch_setup = pathlib.Path(__file__).resolve().parents[1] / "builtin_skills" / "watch" / "scripts" / "setup.py"
+                if not watch_setup.is_file():
+                    await self._send_json(writer, "404 Not Found", {"ok": False, "error": "watch setup.py not found"})
+                    return
+                proc2 = await asyncio.create_subprocess_exec(
+                    _sys.executable,
+                    str(watch_setup),
+                    "--backend",
+                    "tinyasr",
+                    "--detail",
+                    "balanced",
+                    stdout=asyncio.subprocess.PIPE,
+                    stderr=asyncio.subprocess.STDOUT,
+                )
+                out2_b, _ = await proc2.communicate()
+                out2_txt = out2_b.decode("utf-8", errors="replace")[-1500:]
+                ok_tiny = proc2.returncode == 0
+                fb_status = get_mirage_fallback_status()
+                await self._send_json(
+                    writer,
+                    "200 OK" if ok_tiny else "500 Internal Server Error",
+                    {
+                        "ok": ok_tiny,
+                        "tinyasr_installed": bool(fb_status.get("tinyasr")),
+                        "fallback_status": fb_status,
+                        "error": "" if ok_tiny else (out2_txt.strip().splitlines()[-1] if out2_txt.strip() else "tinyasr setup failed"),
+                        "log": out2_txt,
                     },
                 )
                 return

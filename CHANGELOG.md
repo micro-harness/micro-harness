@@ -2,6 +2,13 @@
 
 All notable changes to **ZeroHarness** (`zeroharness`) by **TrixSec** are documented in this file.
 
+## [0.4.14] - 2026-12-31
+
+### Changed
+- **Separate Mirage & TinyASR Installers in Settings (`server.py`, `api.ts`, `SettingsModal.tsx`)**:
+  - Split `POST /mirage/install` (`cactus-compute` + `pillow`) and `POST /tinyasr/install` (`watch/scripts/setup.py --backend tinyasr`) into separate endpoints and Settings rows.
+  - Hid the **Install Mirage** button when Mirage is already installed and removed the dependency checklist from Settings.
+
 ## [0.4.13] - 2026-12-30
 
 ### Added

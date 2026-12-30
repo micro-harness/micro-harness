@@ -426,6 +426,9 @@ export class HarnessApi {
   installMirage() {
     return this.post<{ ok: boolean; mirage_installed: boolean; fallback_status: Record<string, boolean>; log?: string }>('/mirage/install', {});
   }
+  installTinyAsr() {
+    return this.post<{ ok: boolean; tinyasr_installed: boolean; fallback_status: Record<string, boolean>; error?: string; log?: string }>('/tinyasr/install', {});
+  }
   async requestRecap(sessionId: string, opts?: { force?: boolean; signal?: AbortSignal }) {
     const res = await fetch(`${this.baseUrl}/sessions/${encodeURIComponent(sessionId)}/recap`, {
       method: 'POST',
