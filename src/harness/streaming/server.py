@@ -26,6 +26,7 @@ from ..core.types import StreamEvent, new_id
 from .protocol import encode_sse
 from .routes import (
     handle_browser_routes,
+    handle_connector_routes,
     handle_file_routes,
     handle_provider_routes,
     handle_session_routes,
@@ -89,6 +90,98 @@ class SSEServer:
         self.recaps_enabled = bool(recaps_enabled)
         self._server: asyncio.AbstractServer | None = None
         self._live_models_cache: dict[str, tuple[float, list[str]]] = {}
+        self._attach_approval_hook()
+
+    def _attach_approval_hook(self) -> None:
+        """Attach interactive approval gate for connector `ask`/`deny` tools and `exec` under non-full-access."""
+        if getattr(self.runtime, "_approval_hook_attached", False):
+            return
+        self.runtime._approval_hook_attached = True
+
+        async def _approval_hook(call: Any, nxt: Any) -> Any:
+            from ..core.types import StreamEvent, ToolResult
+            from ..extensibility.connectors import ConnectorStore
+            from ..security.approval import wait_for_approval
+            from ..security.permissions import PermissionMode
+
+            tool_name = str(getattr(call, "name", "") or "")
+            spec = self.runtime.tools.get(tool_name) if hasattr(self.runtime, "tools") else None
+            access = str(getattr(spec, "access", "read") or "read")
+            active_runs = getattr(self.runtime, "_active_runs", {}) or {}
+            sid = ""
+            rid = ""
+            for _r_id, _r_info in active_runs.items():
+                if isinstance(_r_info, dict) and _r_info.get("session_id"):
+                    rid = str(_r_id)
+                    sid = str(_r_info["session_id"])
+                    break
+
+            needs_approval = False
+            # 1. Check connector per-tool permissions (`allow` / `ask` / `deny`)
+            if tool_name.startswith("mcp_"):
+                store = ConnectorStore(storage_dir=getattr(self.runtime, "_storage_path", None))
+                for c in store.list_connectors():
+                    perms = c.get("permissions") or {}
+                    for k, mode in perms.items():
+                        if tool_name == k or tool_name.endswith(f"_{k}"):
+                            if mode == "deny":
+                                return ToolResult(
+                                    call_id=call.id,
+                                    name=tool_name,
+                                    content="",
+                                    ok=False,
+                                    error=f"APPROVAL_DENIED: {tool_name!r} is set to 'deny' in connector permissions.",
+                                )
+                            if mode == "ask":
+                                needs_approval = True
+                            break
+
+            # 2. Check session permission mode for `exec` tools when not full-access
+            if not needs_approval and access == "exec" and sid:
+                policy = self.runtime.get_permission_policy(sid)
+                if policy.mode != PermissionMode.FULL_ACCESS:
+                    needs_approval = True
+
+            if not needs_approval:
+                return await nxt(call)
+
+            await self.runtime.event_bus.emit(
+                StreamEvent(
+                    type="approval.requested",
+                    run_id=rid,
+                    agent_id="",
+                    session_id=sid,
+                    data={
+                        "call_id": call.id,
+                        "tool": tool_name,
+                        "access": access,
+                        "args": getattr(call, "arguments", {}) or {},
+                    },
+                    durable=True,
+                )
+            )
+            approved = await wait_for_approval(call.id, timeout_s=300.0)
+            await self.runtime.event_bus.emit(
+                StreamEvent(
+                    type="approval.resolved",
+                    run_id=rid,
+                    agent_id="",
+                    session_id=sid,
+                    data={"call_id": call.id, "tool": tool_name, "approved": bool(approved)},
+                    durable=True,
+                )
+            )
+            if not approved:
+                return ToolResult(
+                    call_id=call.id,
+                    name=tool_name,
+                    content="",
+                    ok=False,
+                    error=f"APPROVAL_DENIED: user rejected {tool_name!r}.",
+                )
+            return await nxt(call)
+
+        self.runtime.plugins.hook("tools/execute", _approval_hook, priority=88)
 
     def _get_oauth_manager(self) -> Any:
         existing = getattr(self.runtime, "_oauth_mgr", None)
@@ -372,6 +465,9 @@ class SSEServer:
             ):
                 if await _route_handler(self, method, path, query, headers, body, reader, writer):
                     return
+
+            if await handle_connector_routes(self, writer, method, path, query, body):
+                return
 
             if await handle_update_routes(self, method, path, query, writer):
                 return
@@ -1018,7 +1114,12 @@ class SSEServer:
                 return
 
             if method == "POST" and path == "/questions/answer":
-                from ..tools.interaction import resolve_pending_question
+                from ..core.types import StreamEvent
+                from ..tools.interaction import (
+                    format_answers_for_model,
+                    pop_non_blocking_question,
+                    resolve_pending_question,
+                )
 
                 payload = json.loads(body.decode("utf-8")) if body else {}
                 qid = str(payload.get("question_id") or "").strip()
@@ -1073,17 +1174,54 @@ class SSEServer:
                         "key_name": key_name,
                         "file_path": str(target_fp),
                         "format": fmt,
+                        "custom": str(payload.get("custom") or "").strip(),
                         "skipped": False,
                     }
                 ok = resolve_pending_question(qid, ans)
-                await self._send_json(writer, "200 OK", {"ok": ok, "question_id": qid})
+                steered = False
+                if not ok:
+                    nb = pop_non_blocking_question(qid)
+                    if nb is not None:
+                        ok = True
+                        nb_qs = nb.get("questions") or []
+                        nb_sid = str(nb.get("session_id") or "")
+                        await self.runtime.event_bus.emit(
+                            StreamEvent(
+                                type="ui.question.settled",
+                                run_id=str(nb.get("run_id") or ""),
+                                agent_id=str(nb.get("agent_id") or ""),
+                                session_id=nb_sid,
+                                data={"question_id": qid, "questions": nb_qs, **ans},
+                                durable=True,
+                            )
+                        )
+                        steer_text = format_answers_for_model(nb_qs, ans)
+                        if nb_sid and steer_text:
+                            sr = self.runtime.steer_session(nb_sid, steer_text, force=True)
+                            steered = bool(sr.get("active"))
+                await self._send_json(writer, "200 OK", {"ok": ok, "question_id": qid, "steered": steered})
+                return
+
+            if method == "POST" and path == "/approvals/resolve":
+                from ..security.approval import resolve_pending_approval
+
+                payload = json.loads(body.decode("utf-8")) if body else {}
+                cid = str(payload.get("call_id") or "").strip()
+                if not cid:
+                    await self._send_json(writer, "400 Bad Request", {"error": "call_id required"})
+                    return
+                approved = bool(payload.get("approved", False))
+                ok = resolve_pending_approval(cid, approved)
+                await self._send_json(writer, "200 OK", {"ok": ok, "call_id": cid, "approved": approved})
                 return
 
             if method == "POST" and path.startswith("/runs/") and path.endswith("/cancel"):
+                from ..security.approval import cancel_pending_approvals
                 from ..tools.interaction import cancel_pending_questions_for_run
 
                 run_id = path[len("/runs/") : -len("/cancel")]
                 cancel_pending_questions_for_run(run_id)
+                cancel_pending_approvals()
                 cancelled = self.runtime.cancel(run_id)
                 await self._send_json(writer, "200 OK", {"run_id": run_id, "cancelled": cancelled})
                 return

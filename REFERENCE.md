@@ -24,7 +24,9 @@ Source: `src/harness/server.py`
 
 Always enabled on `harness.server`: `time_context=True`, `agent_instructions=True`, `enable_todo=True`, `enable_web_tools=True`, `enable_goal_tools=True`, `repeat_guard=True`. Automatically loads `SOUL.md` and `personality.yaml` if present.
 
-### TypeScript TUI (`node --experimental-strip-types tui/src/index.ts`)
+### TypeScript TUI (`node --experimental-strip-types tui/src/index.ts`) *(Discontinued - Cut off at v0.4.0)*
+> **Discontinued:** The TUI is discontinued and cut off at `v0.4.0` (last updated version). Use `zeroharness web` instead.
+
 Source: `tui/src/index.ts`
 
 | Flag | Default | Description |
@@ -383,7 +385,8 @@ unhook = delegator.attach(runtime, parent_session_id=sid)
 
 ---
 
-## 11. TypeScript TUI Shortcuts & Slash Commands (`tui/src/app.ts`)
+## 11. TypeScript TUI Shortcuts & Slash Commands (`tui/src/app.ts`) *(Discontinued - Cut off at v0.4.0)*
+> **Discontinued:** The TUI is discontinued and cut off at `v0.4.0` (last updated version). Use `zeroharness web` instead.
 
 | Shortcut | Action |
 |---|---|

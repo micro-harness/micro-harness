@@ -7,6 +7,7 @@
 from __future__ import annotations
 
 from .browser import handle_browser_routes
+from .connectors import handle_connector_routes
 from .files import handle_file_routes
 from .providers import handle_provider_routes
 from .sessions import handle_session_routes
@@ -15,6 +16,7 @@ from .update import handle_update_routes
 
 __all__ = [
     "handle_browser_routes",
+    "handle_connector_routes",
     "handle_file_routes",
     "handle_provider_routes",
     "handle_session_routes",

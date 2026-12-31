@@ -28,6 +28,7 @@ import type {
 
 const BrowserPanel = lazy(() => import('./components/BrowserPanel').then((m) => ({ default: m.BrowserPanel })));
 const FileExplorerPanel = lazy(() => import('./components/FileExplorerPanel').then((m) => ({ default: m.FileExplorerPanel })));
+const PluginsPage = lazy(() => import('./components/PluginsPage').then((m) => ({ default: m.PluginsPage })));
 const ProvidersPage = lazy(() => import('./components/ProvidersPage').then((m) => ({ default: m.ProvidersPage })));
 
 let _idCounter = 0;
@@ -56,6 +57,7 @@ interface SessionRuntimeState {
   streamStartedAt: number | null;
   queuedSteers: string[];
   pendingQuestion: PendingQuestionState | null;
+  pendingApproval: { callId: string; tool: string; access: string; args: Record<string, unknown> } | null;
   runId: string;
   currentStep: number;
   abortCtrl: AbortController | null;
@@ -75,6 +77,7 @@ function createEmptySessionState(): SessionRuntimeState {
     streamStartedAt: null,
     queuedSteers: [],
     pendingQuestion: null,
+    pendingApproval: null,
     runId: '',
     currentStep: 0,
     abortCtrl: null,
@@ -198,6 +201,7 @@ export function App() {
   const [showSidebar, setShowSidebar] = useState(true);
   const [rightPanel, setRightPanel] = useState<null | 'browser' | 'files'>(null);
   const [showProvidersPage, setShowProvidersPage] = useState(false);
+  const [showPluginsPage, setShowPluginsPage] = useState(false);
   const [hasConfiguredProvider, setHasConfiguredProvider] = useState(true);
   const [updateInfo, setUpdateInfo] = useState<UpdateBannerInfo | null>(null);
   const [updatePhase, setUpdatePhase] = useState<'idle' | 'updating' | 'restarting'>('idle');
@@ -206,6 +210,7 @@ export function App() {
   const [toasts, setToasts] = useState<ToastItem[]>([]);
   const [showJumpBottom, setShowJumpBottom] = useState(false);
   const [pendingQuestion, setPendingQuestion] = useState<PendingQuestionState | null>(null);
+  const [pendingApproval, setPendingApproval] = useState<{ callId: string; tool: string; access: string; args: Record<string, unknown> } | null>(null);
 
   const sessionStatesRef = useRef<Map<string, SessionRuntimeState>>(new Map());
   const sessionIdRef = useRef(sessionId);
@@ -233,6 +238,7 @@ export function App() {
     setStreamStartedAt(st.streamStartedAt);
     setQueuedSteers(st.queuedSteers);
     setPendingQuestion(st.pendingQuestion);
+    setPendingApproval(st.pendingApproval);
   }, []);
 
   const mutateSession = useCallback(
@@ -792,6 +798,27 @@ export function App() {
       updateSessionEntries(targetSid, (prev) => [...prev, { id: nextId('fg'), kind: 'flowgraph', spec: d as unknown as FlowGraphSpec }]);
       return;
     }
+    if (ev.type === 'approval.requested') {
+      const cid = String(d.call_id || '').trim();
+      if (cid) {
+        mutateSession(targetSid, (st) => {
+          st.pendingApproval = {
+            callId: cid,
+            tool: String(d.tool || 'tool'),
+            access: String(d.access || 'exec'),
+            args: (d.args && typeof d.args === 'object' ? d.args : {}) as Record<string, unknown>,
+          };
+        });
+      }
+      return;
+    }
+    if (ev.type === 'approval.resolved') {
+      const cid = String(d.call_id || '').trim();
+      mutateSession(targetSid, (st) => {
+        if (!cid || st.pendingApproval?.callId === cid) st.pendingApproval = null;
+      });
+      return;
+    }
     if (ev.type === 'ui.question') {
       const qid = String(d.question_id || '').trim();
       const rawQs = Array.isArray(d.questions) ? d.questions : [];
@@ -835,21 +862,31 @@ export function App() {
               options: opts,
               header,
               multiSelect,
+              blocking: d.blocking !== false,
               isSecret: Boolean(d.is_secret),
               keyName: d.key_name ? String(d.key_name) : undefined,
               filePath: d.file_path ? String(d.file_path) : undefined,
               secretFormat: d.format ? String(d.format) : undefined,
             };
           }
-          st.entries = [...st.entries, { id: nextId('q'), kind: 'question', question: displayQ, options: qid ? [] : opts }];
+          st.entries = appendWorkingStep(st.entries, {
+            kind: 'question',
+            text: displayQ,
+            questionId: qid || undefined,
+          });
         });
       }
       return;
     }
     if (ev.type === 'ui.question.settled') {
+      const qid = String(d.question_id || '').trim();
       let summary = '';
       if (d.skipped) {
-        summary = 'Skipped';
+        const note = d.custom ? String(d.custom).trim() : '';
+        summary = note ? `Skipped · Note: ${note}` : 'Skipped';
+      } else if (d.saved) {
+        const note = d.custom ? String(d.custom).trim() : '';
+        summary = note ? `Saved ${String(d.key_name || 'secret')} · Note: ${note}` : `Saved ${String(d.key_name || 'secret')}`;
       } else if (d.answers && typeof d.answers === 'object' && Object.keys(d.answers as object).length > 0) {
         summary = Object.entries(d.answers as Record<string, string>)
           .map(([k, v]) => `${k} → ${v}`)
@@ -858,13 +895,27 @@ export function App() {
         summary = [...(Array.isArray(d.selected) ? d.selected.map(String) : []), ...(d.custom ? [String(d.custom)] : [])].join(', ');
       }
       mutateSession(targetSid, (st) => {
-        st.pendingQuestion = null;
+        if (!qid || st.pendingQuestion?.questionId === qid) {
+          st.pendingQuestion = null;
+        }
         if (summary) {
           const copy = [...st.entries];
           for (let i = copy.length - 1; i >= 0; i--) {
-            if (copy[i].kind === 'question' && !copy[i].answered) {
-              copy[i] = { ...copy[i], answered: summary };
-              break;
+            const ent = copy[i];
+            if (ent.kind === 'working' && ent.steps) {
+              const sCopy = [...ent.steps];
+              let updated = false;
+              for (let j = sCopy.length - 1; j >= 0; j--) {
+                if (sCopy[j].kind === 'question' && !sCopy[j].answered && (!qid || sCopy[j].questionId === qid)) {
+                  sCopy[j] = { ...sCopy[j], answered: summary };
+                  updated = true;
+                  break;
+                }
+              }
+              if (updated) {
+                copy[i] = { ...ent, steps: sCopy };
+                break;
+              }
             }
           }
           st.entries = copy;
@@ -900,6 +951,7 @@ export function App() {
     if (ev.type === 'error') {
       mutateSession(targetSid, (st) => {
         st.pendingQuestion = null;
+        st.pendingApproval = null;
         st.canContinue = true;
         const cleared = st.entries.map((e) => (e.kind === 'working' && e.liveAction ? { ...e, liveAction: undefined } : e));
         st.entries = [...cleared, { id: nextId('e'), kind: 'error', text: String(d.error || 'error') }];
@@ -963,7 +1015,7 @@ export function App() {
     }
     const targetSid = sessionIdRef.current;
     const targetState = getSessionState(targetSid);
-    if (targetState.pendingQuestion && text.trim() && !opts?.continueRun) {
+    if (targetState.pendingQuestion && targetState.pendingQuestion.blocking !== false && text.trim() && !opts?.continueRun) {
       const trimmed = text.trim();
       const qid = targetState.pendingQuestion.questionId;
       const firstQ = targetState.pendingQuestion.questions?.[0]?.question || targetState.pendingQuestion.question;
@@ -1286,10 +1338,31 @@ export function App() {
             flushWorking();
             next.push({ id: nextId('fg'), kind: 'flowgraph', spec: d as unknown as FlowGraphSpec });
           } else if (ev.type === 'ui.question') {
-            flushWorking();
+            const qid = String(d.question_id || '').trim();
             const q = String(d.question || '').trim();
-            const opts = Array.isArray(d.options) ? d.options.map((o) => String(o)) : [];
-            if (q) next.push({ id: nextId('q'), kind: 'question', question: q, options: opts });
+            if (q) pendingSteps.push({ kind: 'question', text: q, questionId: qid || undefined });
+          } else if (ev.type === 'ui.question.settled') {
+            const qid = String(d.question_id || '').trim();
+            let summary = '';
+            if (d.skipped) {
+              const note = d.custom ? String(d.custom).trim() : '';
+              summary = note ? `Skipped · Note: ${note}` : 'Skipped';
+            } else if (d.saved) {
+              const note = d.custom ? String(d.custom).trim() : '';
+              summary = note ? `Saved ${String(d.key_name || 'secret')} · Note: ${note}` : `Saved ${String(d.key_name || 'secret')}`;
+            } else if (d.answers && typeof d.answers === 'object' && Object.keys(d.answers as object).length > 0) {
+              summary = Object.entries(d.answers as Record<string, string>).map(([k, v]) => `${k} → ${v}`).join(' · ');
+            } else {
+              summary = [...(Array.isArray(d.selected) ? d.selected.map(String) : []), ...(d.custom ? [String(d.custom)] : [])].join(', ');
+            }
+            if (summary) {
+              for (let j = pendingSteps.length - 1; j >= 0; j--) {
+                if (pendingSteps[j].kind === 'question' && !pendingSteps[j].answered && (!qid || pendingSteps[j].questionId === qid)) {
+                  pendingSteps[j] = { ...pendingSteps[j], answered: summary };
+                  break;
+                }
+              }
+            }
           } else if (ev.type === 'thinking.complete') {
             const txt = String(d.text || '').trim();
             const sNum = Number(d.step || 0) || replayStep || 1;
@@ -1433,7 +1506,13 @@ export function App() {
           onSelectSession={(sid) => void resumeSession(sid)}
           onNewSession={startNewSession}
           onOpenProviders={() => setShowProvidersPage(true)}
-          onOpenModal={(v) => setModal(v)}
+          onOpenModal={(v) => {
+            if (v === 'extensions') {
+              setShowPluginsPage(true);
+            } else {
+              setModal(v);
+            }
+          }}
           onPickWorkspace={async () => {
             try {
               const r = await api.pickWorkspace({ initial_dir: workspaceRoot || undefined, auto_apply: true });
@@ -1568,12 +1647,106 @@ export function App() {
               </div>
             );
           })()}
+          {pendingApproval && (
+            <div
+              style={{
+                margin: '0 auto 10px',
+                width: 'calc(100% - 32px)',
+                maxWidth: 820,
+                border: '1px solid #262626',
+                borderRadius: 12,
+                background: '#0a0a0a',
+                padding: '12px 14px',
+                boxShadow: '0 8px 24px rgba(0, 0, 0, 0.45)',
+              }}
+            >
+              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, marginBottom: 8 }}>
+                <span
+                  style={{
+                    fontFamily: 'var(--font-mono)',
+                    fontSize: 11,
+                    fontWeight: 600,
+                    padding: '3px 9px',
+                    borderRadius: 999,
+                    border: '1px solid #f59e0b',
+                    background: 'rgba(245, 158, 11, 0.1)',
+                    color: '#fbbf24',
+                  }}
+                >
+                  Approval required · {pendingApproval.access}
+                </span>
+                <span style={{ fontFamily: 'var(--font-mono)', fontSize: 12, color: '#ffffff', fontWeight: 600 }}>
+                  {pendingApproval.tool}
+                </span>
+              </div>
+              <pre
+                style={{
+                  margin: '0 0 10px',
+                  padding: '8px 10px',
+                  borderRadius: 8,
+                  background: '#111111',
+                  border: '1px solid #1f1f1f',
+                  color: '#d1d5db',
+                  fontFamily: 'var(--font-mono)',
+                  fontSize: 11.5,
+                  maxHeight: 140,
+                  overflow: 'auto',
+                  whiteSpace: 'pre-wrap',
+                  wordBreak: 'break-word',
+                }}
+              >
+                {JSON.stringify(pendingApproval.args, null, 2)}
+              </pre>
+              <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8 }}>
+                <button
+                  type="button"
+                  className="pill-btn"
+                  onClick={async () => {
+                    const targetSid = sessionIdRef.current;
+                    const cid = pendingApproval.callId;
+                    try {
+                      await api.resolveApproval(cid, false);
+                    } finally {
+                      mutateSession(targetSid, (st) => { st.pendingApproval = null; });
+                    }
+                  }}
+                >
+                  Deny
+                </button>
+                <button
+                  type="button"
+                  style={{
+                    fontSize: 11.5,
+                    padding: '6px 13px',
+                    borderRadius: 8,
+                    border: 'none',
+                    background: '#22c55e',
+                    color: '#000000',
+                    fontWeight: 600,
+                    cursor: 'pointer',
+                  }}
+                  onClick={async () => {
+                    const targetSid = sessionIdRef.current;
+                    const cid = pendingApproval.callId;
+                    try {
+                      await api.resolveApproval(cid, true);
+                    } finally {
+                      mutateSession(targetSid, (st) => { st.pendingApproval = null; });
+                    }
+                  }}
+                >
+                  Approve
+                </button>
+              </div>
+            </div>
+          )}
           {pendingQuestion && (
             <QuestionCard
               pending={pendingQuestion}
               onSubmit={async ({ answers, selected, custom, secretValue }) => {
                 const targetSid = sessionIdRef.current;
                 const qid = pendingQuestion.questionId;
+                const wasNonBlocking = pendingQuestion.blocking === false;
                 try {
                   if (pendingQuestion.isSecret && secretValue) {
                     await api.answerQuestion(qid, {
@@ -1581,11 +1754,18 @@ export function App() {
                       key_name: pendingQuestion.keyName,
                       file_path: pendingQuestion.filePath,
                       format: pendingQuestion.secretFormat || 'dotenv',
+                      custom,
                       skipped: false,
                     });
                     pushToast(`Saved ${pendingQuestion.keyName || 'secret'}`, 'ok');
+                  } else if (pendingQuestion.isSecret && custom) {
+                    await api.answerQuestion(qid, { custom, skipped: true });
                   } else {
-                    await api.answerQuestion(qid, { answers, selected, custom, skipped: false });
+                    const res = (await api.answerQuestion(qid, { answers, selected, custom, skipped: false })) as { steered?: boolean };
+                    if (wasNonBlocking && res && res.steered === false) {
+                      const ansText = Object.values(answers).filter(Boolean).join(', ') || [...selected, custom].filter(Boolean).join(', ');
+                      if (ansText) void sendPrompt(ansText, [], { continueRun: true });
+                    }
                   }
                 } catch {
                   // Clear stale question if server timed out or restarted
@@ -1615,7 +1795,6 @@ export function App() {
               void api.clearTodos(sid).catch(() => {});
             }}
           />
-          {!pendingQuestion && (
           <Composer
             sessionId={sessionId}
             commands={slashCommands}
@@ -1697,12 +1876,13 @@ export function App() {
               const arg = parts.slice(2).join(' ').trim();
               if (cmd === '/models') setModal('models');
               else if (cmd === '/providers') setShowProvidersPage(true);
+              else if (cmd === '/connectors' || cmd === '/plugins') setShowPluginsPage(true);
               else if (cmd === '/workspace') setModal('workspace');
               else if (cmd === '/continue') void sendPrompt('', [], { continueRun: true });
               else if (cmd === '/settings') setModal('settings');
               else if (cmd === '/plugin') {
                 if (!sub) {
-                  setModal('extensions');
+                  setShowPluginsPage(true);
                 } else {
                   const targetSid = sessionIdRef.current;
                   try {
@@ -1775,7 +1955,6 @@ export function App() {
               }
             }}
           />
-          )}
           <footer className="footer-bar">
             <span style={{ display: 'inline-flex', alignItems: 'center', gap: 8, minWidth: 0 }}>
               <button
@@ -1857,6 +2036,10 @@ export function App() {
           setModal(null);
           setShowProvidersPage(true);
         }}
+        onOpenPluginsPage={() => {
+          setModal(null);
+          setShowPluginsPage(true);
+        }}
         onSettingsChanged={refreshMeta}
         onToast={pushToast}
       />
@@ -1873,6 +2056,23 @@ export function App() {
               setShowProvidersPage(false);
               void refreshMeta();
             }}
+            onToast={pushToast}
+          />
+        </Suspense>
+      )}
+      {showPluginsPage && (
+        <Suspense fallback={null}>
+          <PluginsPage
+            api={api}
+            onClose={() => {
+              setShowPluginsPage(false);
+              void refreshMeta();
+            }}
+            onTryPrompt={(promptText) => {
+              setShowPluginsPage(false);
+              setDraftOverride(promptText);
+            }}
+            onChanged={() => void refreshMeta()}
             onToast={pushToast}
           />
         </Suspense>

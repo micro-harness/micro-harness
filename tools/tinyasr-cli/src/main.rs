@@ -35,6 +35,7 @@ fn main() {
     let mut lid_path = String::new();
     let mut lang = String::from("en");
     let mut beam: usize = tinyasr::DEFAULT_BEAM;
+    let mut debug = false;
 
     let mut i = 1;
     while i < args.len() {
@@ -48,6 +49,7 @@ fn main() {
                 beam = args[i + 1].parse().unwrap_or(tinyasr::DEFAULT_BEAM);
                 i += 2;
             }
+            "--debug" => { debug = true; i += 1; }
             "--version" => {
                 println!("tinyasr-cli 0.1.0 (tinyasr v{})", tinyasr::version());
                 return;
@@ -88,9 +90,23 @@ fn main() {
 
     let mut tr = tinyasr::Transcription::new(&models, &resolved_lang, beam)
         .unwrap_or_else(|e| { eprintln!("tinyasr::Transcription::new failed: {e}"); process::exit(1); });
+    if debug {
+        eprintln!("langs={:?} resolved_lang={} pcm_samples={}", models.langs(), resolved_lang, pcm.len());
+        let vad = tinyasr::Vad::from_onnx(&vad_bytes).expect("vad");
+        let mut vst = tinyasr::VadState::new();
+        let mut max_p = 0.0f32;
+        let mut above = 0usize;
+        for c in pcm.chunks_exact(512) {
+            let p = vad.chunk(&mut vst, c);
+            if p > max_p { max_p = p; }
+            if p > 0.3 { above += 1; }
+        }
+        eprintln!("vad_max_p={max_p:.4} vad_chunks_gt_0.3={above}");
+    }
     tr.push(&pcm);
     tr.finish();
 
+    let mut emitted = 0usize;
     for words in tr {
         if words.is_empty() {
             continue;
@@ -106,6 +122,7 @@ fn main() {
         }
         let trimmed = text.trim();
         if !trimmed.is_empty() {
+            emitted += 1;
             println!(
                 "{{\"start\":{:.3},\"end\":{:.3},\"lang\":\"{}\",\"text\":\"{}\"}}",
                 start,
@@ -114,5 +131,47 @@ fn main() {
                 json_escape(trimmed)
             );
         }
+    }
+    if debug {
+        eprintln!("transcription_emitted={emitted}");
+        let mut s = tinyasr::Session::new(&models, &resolved_lang, Default::default()).unwrap();
+        let mut sess_cnt = 0usize;
+        let mut last_partial = String::new();
+        for chunk in pcm.iter().take(16000 * 12).copied().collect::<Vec<f32>>().chunks(5120) {
+            for ev in s.push(chunk) {
+                match ev {
+                    tinyasr::Event::Commit(ws) => {
+                        sess_cnt += ws.len();
+                        eprintln!("SESS_COMMIT: {:?}", ws.iter().map(|w| &w.text).collect::<Vec<_>>());
+                    }
+                    tinyasr::Event::Partial { open, tail } => {
+                        let ptxt = open.iter().chain(tail.iter()).map(|w| w.text.as_str()).collect::<Vec<_>>().join(" ");
+                        if ptxt != last_partial && !ptxt.is_empty() {
+                            last_partial = ptxt.clone();
+                            eprintln!("PARTIAL: {ptxt}");
+                        }
+                    }
+                    tinyasr::Event::Replace(ws) => {
+                        eprintln!("REPLACE: {:?}", ws.iter().map(|w| &w.text).collect::<Vec<_>>());
+                    }
+                    tinyasr::Event::Eou { at, p } => {
+                        eprintln!("EOU at={at:.2} p={p:.2}");
+                    }
+                }
+            }
+        }
+        for ev in s.finish() {
+            match ev {
+                tinyasr::Event::Commit(ws) => {
+                    sess_cnt += ws.len();
+                    eprintln!("SESS_FINISH_COMMIT: {:?}", ws.iter().map(|w| &w.text).collect::<Vec<_>>());
+                }
+                tinyasr::Event::Replace(ws) => {
+                    eprintln!("SESS_FINISH_REPLACE: {:?}", ws.iter().map(|w| &w.text).collect::<Vec<_>>());
+                }
+                _ => {}
+            }
+        }
+        eprintln!("session_words={sess_cnt}");
     }
 }

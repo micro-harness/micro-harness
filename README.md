@@ -4,9 +4,9 @@
   <img src="https://raw.githubusercontent.com/zeroharness-ai/zeroharness/main/assets/zeroharness-logo.svg" alt="ZeroHarness" width="540" />
 </p>
 
-# ZeroHarness v0.4.16 - Developer Preview
+# ZeroHarness v0.4.17 - Developer Preview
 
-> **WARNING - Developer Preview (Breaking Changes Possible):** `zeroharness` (`v0.4.16`) ships the **zero-dependency Python agent runtime**, **bundled local Web UI**, and **zero-dependency TypeScript TUI**. Public Python APIs, REST/SSE/WebSocket event schemas, SQLite storage layout, tool signatures, and CLI flags may evolve before `v1.0.0`.
+> **WARNING - Developer Preview (Breaking Changes Possible):** `zeroharness` (`v0.4.17`) ships the **zero-dependency Python agent runtime** and **bundled local Web UI**. The legacy TypeScript/Python TUI is **discontinued** and cut off at **`v0.4.0`** (last updated version). Public Python APIs, REST/SSE/WebSocket event schemas, SQLite storage layout, tool signatures, and CLI flags may evolve before `v1.0.0`.
 
 Ultra-lightweight, zero-dependency Python agent runtime by **TrixSec** with grounded non-hallucinating `MEMORY.md`, cache-stable deferred `tool_search`, streaming read-only tool pre-execution, 4-pass fuzzy edits, blocking `ask_user` prompts, non-blocking swarm delegation with live steering, idle session recaps, per-model reasoning effort tiers, live WebSocket CDP browser, built-in workspace file explorer/editor, Mirage image perception, Intelligent UI, and SSE/REST streaming.
 
@@ -25,7 +25,7 @@ Ultra-lightweight, zero-dependency Python agent runtime by **TrixSec** with grou
 
 ## Highlights
 
-- **Zero required dependencies**: Pure Python stdlib core (`dependencies = []`). Node.js `22+` only needed when developing the Web UI (`web-app/`) or running the deprecated TUI.
+- **Zero required dependencies**: Pure Python stdlib core (`dependencies = []`). Node.js `22+` only needed when developing the Web UI (`web-app/`) or running the discontinued TUI (cut off at `v0.4.0`).
 - **Bundled Local Web UI (v0.4.0)**: Single-command launcher (`zeroharness web`), lazy-loaded code-split bundles, unified provider configuration, full session management (pin, rename, fork, export, archive, delete), Intelligent UI rendering, and native OS workspace picker.
 - **Real-time WebSocket Live Browser (`/browser/ws`)**: Zero-dependency full-duplex CDP screencast streaming raw JPEG frames to a GPU-decoded `ImageBitmap` canvas with `TCP_NODELAY`, hover/drag/scroll/clipboard shortcuts, and one-click **Send to chat** screenshot capture.
 - **Workspace File Explorer, Viewer & Live Editor (`/files/*`)**: Collapsible workspace tree, recursive search, Markdown renderer (frontmatter pills, GFM tables, KaTeX, Mermaid diagrams, syntax-highlighted code fences), syntax-highlighted code viewer with in-file find, live split/source editor (`Ctrl+S` save), and automatic `file.changed` sync on agent edits.
@@ -38,7 +38,7 @@ Ultra-lightweight, zero-dependency Python agent runtime by **TrixSec** with grou
 - **Open-ended hot-reload**: Modify `SOUL.md`, `personality.yaml`, any `src/harness/**/*.py` module, or drop a plugin into `<storage>/hot_plugins/*.py` (`register_tool`, `register_route`, `plugins.hook`, `event_bus`) with zero server restart.
 - **Universal plugin & MCP installer**: Install from any GitHub URL or `skills.sh` across standard manifest (`.claude-plugin/plugin.json`), Codex (`.codex-plugin/plugin.json`), Antigravity (`plugin.json`), or generic `SKILL.md` / `.mcp.json` layouts.
 - **Mirage image perception pipeline**: Content-addressed SHA-256 `image_id` SQLite cache with automatic vision routing.
-- **High-craft TypeScript TUI**: Chronological `Thought #N` + `●`/`⎿` tool tree with colored diffs, animated spinner + `✻ Baked for Xs`, `! <cmd>` direct shell escape, `Ctrl+O` verbose toggle, `Shift+Tab` mode cycle, `Esc` / double-`Esc` rewind (`/undo`, `/revert`), interactive question selector, and aligned Markdown tables.
+- **Legacy TypeScript TUI *(Discontinued after v0.4.0)***: Chronological `Thought #N` + `●`/`⎿` tool tree, colored diffs, `/undo`/`/revert`, and interactive prompts. Last updated in `v0.4.0`; replaced by the bundled Web UI (`zeroharness web`).
 
 ---
 
@@ -224,8 +224,8 @@ zeroharness web
 # contributor HMR mode (backend + Vite together): zeroharness web --dev
 ```
 
-### 3. SSE/REST Server + TypeScript TUI *(Deprecated after v0.4.0)*
-> **Deprecation Notice:** The TypeScript TUI is in maintenance mode in `v0.4.0` and will be discontinued in favor of the one-command Web UI (`zeroharness web`) in future releases.
+### 3. SSE/REST Server + TypeScript TUI *(Discontinued - Cut off at v0.4.0)*
+> **Discontinued Notice:** The TypeScript TUI (and `--tui` CLI) is **discontinued** and cut off at **`v0.4.0`** (the last version where it was updated). Use the one-command Web UI (`zeroharness web`) instead.
 
 Terminal 1 (server):
 ```powershell
@@ -319,7 +319,7 @@ Because LLM inference runs via remote APIs, `microharness` is I/O-bound and runs
 | **Peak Harness Performance** (server + TS TUI + SQLite WAL + 10k logical swarm) | **2 vCPU** | **256 MB** free (512 MB total w/ Node.js TUI) | **200 MB** SSD | Keeps SQLite WAL cache (`16 MB`) fully resident with zero contention |
 | **With Local Offline Mirage** (optional local vision) | **4 cores** | **2-4 GB** | **2 GB** | Only required if using local `cactus.Mirage()` instead of API vision |
 
-Software: Python `3.11+` (core has zero pip deps). Node.js `22+` optional for the TypeScript TUI (`zero node_modules`).
+Software: Python `3.11+` (core has zero pip deps). Node.js `22+` only needed for developing `web-app/` (legacy TypeScript TUI is discontinued and cut off at `v0.4.0`).
 
 ---
 

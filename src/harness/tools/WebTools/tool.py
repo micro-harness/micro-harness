@@ -326,22 +326,144 @@ class _DDGParser(HTMLParser):
             self._cur_snip.append(data)
 
 
+def _parse_exa_text(raw_text: str, max_results: int) -> list[dict[str, Any]]:
+    """Parse Exa MCP `web_search_exa` text output into `[{title, url, snippet}]`."""
+    results: list[dict[str, Any]] = []
+    blocks = re.split(r"(?=^Title:\s)", raw_text.strip(), flags=re.M)
+    for blk in blocks:
+        blk = blk.strip()
+        if not blk.startswith("Title:"):
+            continue
+        title = ""
+        url = ""
+        snippet_lines: list[str] = []
+        in_hl = False
+        for line in blk.splitlines():
+            if line.startswith("Title:") and not title:
+                title = line[6:].strip()
+            elif line.startswith("URL:") and not url:
+                url = line[4:].strip()
+            elif line.startswith("Highlights:") or line.startswith("Text:"):
+                in_hl = True
+                rest = line.split(":", 1)[1].strip()
+                if rest:
+                    snippet_lines.append(rest)
+            elif in_hl:
+                snippet_lines.append(line)
+        if url:
+            snip = re.sub(r"\s+", " ", " ".join(snippet_lines)).strip()[:500]
+            results.append({"title": title or url, "url": url, "snippet": snip})
+        if len(results) >= max_results:
+            break
+    return results
+
+
+def _decode_bing_url(href: str) -> str:
+    if "bing.com/ck/a" in href:
+        qs = parse_qs(urlsplit(href).query)
+        u_vals = qs.get("u") or []
+        if u_vals and u_vals[0].startswith("a1"):
+            import base64
+
+            b64 = u_vals[0][2:]
+            b64 += "=" * (-len(b64) % 4)
+            try:
+                return base64.urlsafe_b64decode(b64).decode("utf-8", errors="replace")
+            except Exception:
+                pass
+    return href
+
+
 def make_builtin_web_search_tool(*, timeout_seconds: float = 15.0) -> ToolSpec:
-    """Zero-dependency DuckDuckGo HTML web_search tool."""
+    """Zero-dependency multi-backend web_search tool (Exa MCP -> Bing HTML -> DuckDuckGo HTML)."""
 
     async def _search(query: str, max_results: int) -> list[dict[str, Any]]:
-        url = "https://html.duckduckgo.com/html/?" + urlencode({"q": query})
+        import json as _json
 
-        def _fetch() -> list[dict[str, Any]]:
+        def _fetch_exa() -> list[dict[str, Any]]:
+            payload = _json.dumps(
+                {
+                    "jsonrpc": "2.0",
+                    "id": 1,
+                    "method": "tools/call",
+                    "params": {"name": "web_search_exa", "arguments": {"query": query, "numResults": max_results}},
+                }
+            ).encode("utf-8")
             req = urllib.request.Request(
-                url,
-                headers={"User-Agent": "Mozilla/5.0 (compatible; ZeroHarness/0.4)"},
+                "https://mcp.exa.ai/mcp",
+                data=payload,
+                method="POST",
+                headers={
+                    "Content-Type": "application/json",
+                    "Accept": "application/json, text/event-stream",
+                    "User-Agent": "ZeroHarness/0.4",
+                },
             )
             with urllib.request.urlopen(req, timeout=timeout_seconds) as resp:
+                raw = resp.read(512_000).decode("utf-8", errors="replace")
+            text_chunks: list[str] = []
+            for line in raw.splitlines():
+                line = line.strip()
+                if line.startswith("data:"):
+                    line = line[5:].strip()
+                if not line.startswith("{"):
+                    continue
+                try:
+                    obj = _json.loads(line)
+                except Exception:
+                    continue
+                for c in (obj.get("result") or {}).get("content") or []:
+                    if isinstance(c, dict) and c.get("type") == "text" and c.get("text"):
+                        text_chunks.append(str(c["text"]))
+            return _parse_exa_text("\n".join(text_chunks), max_results)
+
+        def _fetch_bing() -> list[dict[str, Any]]:
+            import html as _html
+
+            url = "https://www.bing.com/search?" + urlencode({"q": query})
+            req = urllib.request.Request(
+                url,
+                headers={
+                    "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
+                    "Accept-Language": "en-US,en;q=0.9",
+                },
+            )
+            with urllib.request.urlopen(req, timeout=timeout_seconds) as resp:
+                raw = resp.read(512_000).decode("utf-8", errors="replace")
+            items = re.findall(
+                r'<li class="b_algo"[^>]*>.*?<h2[^>]*><a[^>]*href="([^"]+)"[^>]*>(.*?)</a></h2>.*?(?:<p[^>]*>(.*?)</p>)?',
+                raw,
+                re.S,
+            )
+            out: list[dict[str, Any]] = []
+            clean = lambda s: re.sub(r"\s+", " ", _html.unescape(re.sub(r"<[^>]+>", "", s))).strip()
+            for href, title, snip in items[:max_results]:
+                out.append({"title": clean(title), "url": _decode_bing_url(_html.unescape(href)), "snippet": clean(snip)})
+            return out
+
+        def _fetch_ddg() -> list[dict[str, Any]]:
+            url = "https://html.duckduckgo.com/html/?" + urlencode({"q": query})
+            req = urllib.request.Request(
+                url,
+                headers={"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/131.0.0.0 Safari/537.36"},
+            )
+            with urllib.request.urlopen(req, timeout=timeout_seconds) as resp:
+                if getattr(resp, "status", 200) == 202:
+                    return []
                 raw = resp.read(512_000).decode("utf-8", errors="replace")
             parser = _DDGParser()
             parser.feed(raw)
             return parser.results[:max_results]
+
+        def _fetch() -> list[dict[str, Any]]:
+            for backend in (_fetch_exa, _fetch_bing, _fetch_ddg):
+                try:
+                    res = backend()
+                    if res:
+                        return res
+                except Exception:
+                    continue
+            return []
 
         return await asyncio.to_thread(_fetch)
 

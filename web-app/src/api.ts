@@ -396,8 +396,135 @@ export class HarnessApi {
     }>('/extensions');
   }
   togglePlugin(name: string, enabled: boolean) { return this.post('/extensions/plugins/toggle', { name, enabled }); }
+  removePlugin(name: string) { return this.post('/extensions/plugins/remove', { name }); }
   toggleMcp(name: string, enabled: boolean) { return this.post('/extensions/mcps/toggle', { name, enabled }); }
   installPlugin(github_url: string) { return this.post('/extensions/plugins/install', { github_url }); }
+  addMarketplace(source: string, name?: string) { return this.post('/extensions/marketplaces/add', { github_url: source, name: name || '' }); }
+  connectors() {
+    return this.get<{
+      connectors: Array<{
+        id: string;
+        name: string;
+        vendor: string;
+        url: string;
+        logo_url?: string;
+        env_key: string;
+        account_label: string;
+        has_token: boolean;
+        status: 'connected' | 'expired' | 'disconnected';
+        beta?: boolean;
+      }>;
+      builtin_connectors: Array<{
+        id: string;
+        name: string;
+        vendor: string;
+        tagline: string;
+        url: string;
+        logo_url?: string;
+        verified: boolean;
+        beta?: boolean;
+        added: boolean;
+        status: 'connected' | 'expired' | 'disconnected';
+        account_label: string;
+      }>;
+      plugins: Array<{ name: string; format: string; enabled: boolean; skills: string[]; mcp_servers: string[]; source?: string }>;
+      mcps: Array<{ name: string; transport: string; enabled: boolean; plugin: string }>;
+      marketplaces: Array<{ name: string; source: string; plugins?: string[] }>;
+      skills: Array<{
+        name: string;
+        slash_name: string;
+        description: string;
+        plugin: string;
+        path: string;
+        source: 'builtin' | 'local' | 'plugin';
+      }>;
+    }>('/connectors');
+  }
+  connectorDetail(id: string) {
+    return this.get<{
+      id: string;
+      name: string;
+      vendor: string;
+      tagline: string;
+      description: string;
+      url: string;
+      logo_url?: string;
+      env_key: string;
+      account_label: string;
+      has_token: boolean;
+      verified: boolean;
+      beta?: boolean;
+      added: boolean;
+      status: 'connected' | 'expired' | 'disconnected';
+      sign_in_required: boolean;
+      try_prompts: string[];
+      read_only_tools: Array<{ name: string; label: string; desc: string }>;
+      write_delete_tools: Array<{ name: string; label: string; desc: string }>;
+      permissions: Record<string, 'allow' | 'ask' | 'deny'>;
+    }>(`/connectors/detail?id=${encodeURIComponent(id)}`);
+  }
+  updateConnectorPermissions(id: string, permissions: Record<string, 'allow' | 'ask' | 'deny'>) {
+    return this.post<ReturnType<HarnessApi['connectorDetail']> extends Promise<infer T> ? T : never>(
+      '/connectors/permissions',
+      { id, permissions },
+    );
+  }
+  connectConnector(payload: {
+    id?: string;
+    name: string;
+    url: string;
+    vendor?: string;
+    token?: string;
+    account_label?: string;
+    env_key?: string;
+  }) {
+    return this.post<{ ok: boolean }>('/connectors/connect', payload);
+  }
+  disconnectConnector(id: string, remove = false) {
+    return this.post<{ ok: boolean }>('/connectors/disconnect', { id, remove });
+  }
+  startConnectorOAuth(payload: { id: string; client_id?: string; client_secret?: string }) {
+    return this.post<{
+      ok: boolean;
+      needs_client_id?: boolean;
+      flow_id?: string;
+      auth_url?: string;
+      connector_id?: string;
+      message?: string;
+    }>('/connectors/oauth/start', payload);
+  }
+  connectorOAuthStatus(flowId: string) {
+    return this.get<{
+      flow_id: string;
+      connector_id: string;
+      status: 'pending' | 'completed' | 'error' | 'unknown';
+      account_label?: string;
+      error?: string;
+    }>(`/connectors/oauth/status?flow_id=${encodeURIComponent(flowId)}`);
+  }
+  createPlugin(payload: { name: string; description?: string; instructions?: string }) {
+    return this.post<{ ok: boolean }>('/plugins/create', payload);
+  }
+  inspectExtension(kind: 'skill' | 'plugin', name: string, file?: string) {
+    const qs = new URLSearchParams({ kind, name });
+    if (file) qs.set('file', file);
+    return this.get<{
+      name: string;
+      kind: 'skill' | 'plugin';
+      slash_name?: string;
+      description?: string;
+      plugin?: string;
+      source?: string;
+      enabled?: boolean;
+      skills?: string[];
+      mcp_servers?: string[];
+      entry_file?: string;
+      root: string;
+      files: string[];
+      active_file: string;
+      content: string;
+    }>(`/connectors/inspect?${qs.toString()}`);
+  }
   automations() {
     return this.get<{
       data: Array<{
@@ -466,6 +593,13 @@ export class HarnessApi {
     },
   ) {
     return this.post<{ ok: boolean; question_id: string }>('/questions/answer', { question_id: questionId, ...payload });
+  }
+
+  resolveApproval(callId: string, approved: boolean) {
+    return this.post<{ ok: boolean; call_id: string; approved: boolean }>('/approvals/resolve', {
+      call_id: callId,
+      approved,
+    });
   }
   getCommands() {
     return this.get<{ commands: Array<{ cmd: string; desc: string; kind?: string; plugin?: string }> }>('/commands');

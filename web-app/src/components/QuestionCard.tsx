@@ -24,6 +24,7 @@ export interface PendingQuestionState {
   options: string[];
   header?: string;
   multiSelect?: boolean;
+  blocking?: boolean;
   isSecret?: boolean;
   keyName?: string;
   filePath?: string;
@@ -62,6 +63,7 @@ export function QuestionCard({
   const [selectedByQ, setSelectedByQ] = useState<Record<number, string[]>>({});
   const [otherByQ, setOtherByQ] = useState<Record<number, string>>({});
   const [secretInput, setSecretInput] = useState('');
+  const [secretNote, setSecretNote] = useState('');
   const [showSecret, setShowSecret] = useState(false);
   const [collapsed, setCollapsed] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -71,6 +73,7 @@ export function QuestionCard({
     setSelectedByQ({});
     setOtherByQ({});
     setSecretInput('');
+    setSecretNote('');
     setShowSecret(false);
     setCollapsed(false);
     setBusy(false);
@@ -210,6 +213,11 @@ export function QuestionCard({
           )}
         </div>
         <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+          {!collapsed && pending.blocking === false && (
+            <span style={{ fontFamily: 'var(--font-mono)', fontSize: 10.5, color: '#4ade80' }}>
+              Non-blocking (agent keeps working)
+            </span>
+          )}
           {!collapsed && !pending.isSecret && (
             <span style={{ fontFamily: 'var(--font-mono)', fontSize: 11, color: '#9ca3af' }}>
               {activeQ.multiSelect ? 'Multi-select' : 'Pick an option or type Other'}
@@ -251,7 +259,9 @@ export function QuestionCard({
                     if (e.key === 'Enter' && secretInput.trim() && !busy) {
                       e.preventDefault();
                       setBusy(true);
-                      Promise.resolve(onSubmit({ answers: {}, selected: [], custom: '', secretValue: secretInput.trim() })).finally(() => setBusy(false));
+                      Promise.resolve(
+                        onSubmit({ answers: {}, selected: [], custom: secretNote.trim(), secretValue: secretInput.trim() })
+                      ).finally(() => setBusy(false));
                     }
                   }}
                   placeholder={`Paste ${pending.keyName || 'API key / secret'}...`}
@@ -276,26 +286,56 @@ export function QuestionCard({
                 </button>
                 <button
                   type="button"
-                  disabled={!secretInput.trim() || busy}
+                  disabled={(!secretInput.trim() && !secretNote.trim()) || busy}
                   onClick={() => {
-                    if (!secretInput.trim() || busy) return;
+                    if ((!secretInput.trim() && !secretNote.trim()) || busy) return;
                     setBusy(true);
-                    Promise.resolve(onSubmit({ answers: {}, selected: [], custom: '', secretValue: secretInput.trim() })).finally(() => setBusy(false));
+                    Promise.resolve(
+                      onSubmit({
+                        answers: {},
+                        selected: [],
+                        custom: secretNote.trim(),
+                        secretValue: secretInput.trim() || undefined,
+                      })
+                    ).finally(() => setBusy(false));
                   }}
                   style={{
                     fontSize: 11.5,
                     padding: '6px 13px',
                     borderRadius: 8,
                     border: 'none',
-                    background: secretInput.trim() ? '#22c55e' : '#262626',
-                    color: secretInput.trim() ? '#000000' : '#6b7280',
+                    background: secretInput.trim() || secretNote.trim() ? '#22c55e' : '#262626',
+                    color: secretInput.trim() || secretNote.trim() ? '#000000' : '#6b7280',
                     fontWeight: 600,
-                    cursor: secretInput.trim() ? 'pointer' : 'default',
+                    cursor: secretInput.trim() || secretNote.trim() ? 'pointer' : 'default',
                   }}
                 >
-                  {busy ? 'Saving...' : 'Save & Continue'}
+                  {busy ? 'Saving...' : secretInput.trim() ? 'Save & Continue' : 'Send Note'}
                 </button>
               </div>
+              <input
+                className="field-input"
+                type="text"
+                value={secretNote}
+                disabled={busy}
+                onChange={(e) => setSecretNote(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter' && (secretNote.trim() || secretInput.trim()) && !busy) {
+                    e.preventDefault();
+                    setBusy(true);
+                    Promise.resolve(
+                      onSubmit({
+                        answers: {},
+                        selected: [],
+                        custom: secretNote.trim(),
+                        secretValue: secretInput.trim() || undefined,
+                      })
+                    ).finally(() => setBusy(false));
+                  }
+                }}
+                placeholder="Optional note or side prompt (e.g. 'use OAuth login instead')..."
+                style={{ background: '#111111', borderColor: '#262626', color: '#e5e7eb', fontSize: 12 }}
+              />
             </div>
           ) : (
             <>

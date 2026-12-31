@@ -12,6 +12,7 @@ from .AskUserQuestionTool.tool import (
     cancel_pending_questions_for_run,
     format_answers_for_model,
     make_interaction_tools,
+    pop_non_blocking_question,
     resolve_pending_question,
     set_interactive_question_mode,
 )
@@ -24,6 +25,7 @@ __all__ = [
     "cancel_pending_questions_for_run",
     "format_answers_for_model",
     "make_interaction_tools",
+    "pop_non_blocking_question",
     "resolve_pending_question",
     "set_interactive_question_mode",
 ]

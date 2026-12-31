@@ -271,7 +271,9 @@ done = await rt.jobs.wait(job.id, timeout=30.0)
 # unmount = await mount_mcp_tools(tool_registry, mcp_client, prefix="mcp_")
 ```
 
-### 8. Interactive TUI CLI
+### 8. Interactive TUI CLI *(Discontinued - Cut off at v0.4.0)*
+> **Discontinued:** The TUI (`--tui` and `tui/`) is discontinued and cut off at `v0.4.0` (last updated version). Use `zeroharness web` instead.
+
 ```powershell
 $env:PYTHONPATH="src"
 python -m harness.cli --tui --model nvidia:qwen/qwen4-35b-a3b --storage ./data --coding-tools

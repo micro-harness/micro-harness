@@ -32,10 +32,12 @@ export type FlowEdge = z.infer<typeof FlowEdgeSchema>;
 export type FlowGraphSpec = z.infer<typeof FlowGraphSpecSchema>;
 
 export interface WorkingStep {
-  kind: 'thinking' | 'tool' | 'injection' | 'narration' | 'steer';
+  kind: 'thinking' | 'tool' | 'injection' | 'narration' | 'steer' | 'question';
   text: string;
   stepNumber?: number;
   callId?: string;
+  questionId?: string;
+  answered?: string;
   toolName?: string;
   status?: 'running' | 'ok' | 'err';
   args?: Record<string, unknown>;

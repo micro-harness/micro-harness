@@ -11,6 +11,7 @@ const SLASH_CMDS = [
   { cmd: '/workspace', desc: 'Select or browse active workspace directory' },
   { cmd: '/continue', desc: 'Continue stopped turn with the active model' },
   { cmd: '/settings', desc: 'Open Settings (Flow Graph UI, Mirage, Plugins, MCPs)' },
+  { cmd: '/connectors', desc: 'Open Plugins & Connectors hub (OAuth, MCPs, Skills)' },
   { cmd: '/plugin', desc: 'Plugins & marketplaces (/plugin marketplace add | install | list)' },
   { cmd: '/automation', desc: 'Create, list, pause, resume, run, or delete automations' },
   { cmd: '/compact', desc: 'Compact conversation history into a structured summary' },

@@ -21,6 +21,7 @@ export function SettingsModal({
   sessionId,
   onNavigate,
   onOpenProvidersPage,
+  onOpenPluginsPage,
   onSettingsChanged,
   onToast,
 }: {
@@ -29,6 +30,7 @@ export function SettingsModal({
   sessionId?: string;
   onNavigate: (v: ModalView) => void;
   onOpenProvidersPage?: () => void;
+  onOpenPluginsPage?: () => void;
   onSettingsChanged: () => Promise<void>;
   onToast: (text: string, kind?: 'ok' | 'err' | 'info') => void;
 }) {
@@ -49,11 +51,6 @@ export function SettingsModal({
   const [wsInput, setWsInput] = useState('');
   const [wsRecent, setWsRecent] = useState<string[]>([]);
   const [wsBrowse, setWsBrowse] = useState<{ current: string; parent: string; shortcuts: Array<{ name: string; path: string }>; dirs: Array<{ name: string; path: string }> } | null>(null);
-  const [exts, setExts] = useState<{
-    plugins: Array<{ name: string; format: string; enabled: boolean; skills: string[]; mcp_servers: string[] }>;
-    mcps: Array<{ name: string; transport: string; enabled: boolean; plugin: string }>;
-  }>({ plugins: [], mcps: [] });
-  const [ghUrl, setGhUrl] = useState('');
   const [autos, setAutos] = useState<Array<{ id: string; name: string; trigger: Record<string, string>; action: Record<string, string>; status: string; run_count: number; last_outcome: string }>>([]);
   const [autoName, setAutoName] = useState('');
   const [autoEvery, setAutoEvery] = useState('1h');
@@ -83,9 +80,12 @@ export function SettingsModal({
         setConfigured(new Set(d.configured || []));
       }).catch((e) => onToast(String(e), 'err'));
     }
-    if (view === 'extensions') api.extensions().then(setExts).catch((e) => onToast(String(e), 'err'));
+    if (view === 'extensions' && onOpenPluginsPage) {
+      onOpenPluginsPage();
+      return;
+    }
     if (view === 'automations') api.automations().then((d) => setAutos(d.data || [])).catch((e) => onToast(String(e), 'err'));
-  }, [view, modelFilter, provFilter, api, onToast]);
+  }, [view, modelFilter, provFilter, api, onToast, onOpenPluginsPage]);
 
   if (!view) return null;
 
@@ -97,7 +97,17 @@ export function SettingsModal({
         <nav className="modal-nav">
           <div className="modal-nav-title">Settings</div>
           {NAV_TABS.map((t) => (
-            <button key={t.id} className={`modal-nav-item${activeNav === t.id ? ' active' : ''}`} onClick={() => onNavigate(t.id)}>
+            <button
+              key={t.id}
+              className={`modal-nav-item${activeNav === t.id ? ' active' : ''}`}
+              onClick={() => {
+                if (t.id === 'extensions' && onOpenPluginsPage) {
+                  onOpenPluginsPage();
+                  return;
+                }
+                onNavigate(t.id);
+              }}
+            >
               {t.label}
             </button>
           ))}
@@ -448,47 +458,6 @@ export function SettingsModal({
                   </div>
                 </div>
               )}
-            </>
-          )}
-
-          {view === 'extensions' && (
-            <>
-              <div className="setting-row" style={{ gap: 8 }}>
-                <input className="field-input" value={ghUrl} onChange={(e) => setGhUrl(e.target.value)} placeholder="https://github.com/owner/plugin-repo" />
-                <button className="pill-btn accent" onClick={async () => {
-                  if (!ghUrl.trim()) return;
-                  try {
-                    await api.installPlugin(ghUrl.trim());
-                    setGhUrl('');
-                    const next = await api.extensions();
-                    setExts(next);
-                    onToast('Plugin installed', 'ok');
-                  } catch (e) {
-                    onToast(String(e), 'err');
-                  }
-                }}>Install</button>
-              </div>
-              {exts.plugins.length === 0 && exts.mcps.length === 0 && <div className="side-empty" style={{ padding: '12px 6px' }}>No plugins or MCP servers installed yet.</div>}
-              {exts.plugins.map((pl) => (
-                <div key={pl.name} className="setting-row">
-                  <div><div className="label">Plugin: {pl.name}</div><div className="desc">{pl.format} · {pl.skills.length} skills · {pl.mcp_servers.length} mcps</div></div>
-                  <button className={`pill-btn${pl.enabled ? ' green' : ''}`} onClick={async () => {
-                    await api.togglePlugin(pl.name, !pl.enabled);
-                    setExts(await api.extensions());
-                    onToast(`${pl.name}: ${!pl.enabled ? 'ON' : 'OFF'}`, 'ok');
-                  }}>{pl.enabled ? 'ON' : 'OFF'}</button>
-                </div>
-              ))}
-              {exts.mcps.map((mc) => (
-                <div key={mc.name} className="setting-row">
-                  <div><div className="label">MCP: {mc.name}</div><div className="desc">{mc.transport}{mc.plugin ? ` · from ${mc.plugin}` : ''}</div></div>
-                  <button className={`pill-btn${mc.enabled ? ' green' : ''}`} onClick={async () => {
-                    await api.toggleMcp(mc.name, !mc.enabled);
-                    setExts(await api.extensions());
-                    onToast(`${mc.name}: ${!mc.enabled ? 'ON' : 'OFF'}`, 'ok');
-                  }}>{mc.enabled ? 'ON' : 'OFF'}</button>
-                </div>
-              ))}
             </>
           )}
 

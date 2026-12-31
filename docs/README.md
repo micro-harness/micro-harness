@@ -1,6 +1,6 @@
 # Micro Harness Documentation
 
-- [Developer Reference](../REFERENCE.md) — Complete CLI, REST/SSE API, events, tools, hooks, and TUI guide
+- [Developer Reference](../REFERENCE.md) - Complete CLI, REST/SSE API, events, tools, hooks, and legacy TUI guide (TUI discontinued, cut off at `v0.4.0`)
 - [Developer Cookbook](cookbook.md) — Step-by-step integration patterns
 - [Benchmark Log](benchmark.md) — Historical performance log (Runs 1–19)
 - [Benchmark Report (v0.1.0)](BENCHMARK_REPORT_v0.1.0.md) — Terminal-Bench & SWE-bench evaluation tables

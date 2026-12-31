@@ -16,6 +16,7 @@ from ...core.types import StreamEvent
 from ..base import ToolSpec
 
 _PENDING_QUESTIONS: dict[str, tuple[str, asyncio.Future[dict[str, Any]]]] = {}
+_NON_BLOCKING_QUESTIONS: dict[str, dict[str, Any]] = {}
 _INTERACTIVE_MODE: bool = False
 
 ASK_USER_QUESTION_TOOL_DESCRIPTION = """\
@@ -49,6 +50,11 @@ def resolve_pending_question(question_id: str, answer: dict[str, Any]) -> bool:
         fut.set_result(answer)
         return True
     return False
+
+
+def pop_non_blocking_question(question_id: str) -> dict[str, Any] | None:
+    """Pop metadata for a non-blocking `ask_user` question when answered asynchronously."""
+    return _NON_BLOCKING_QUESTIONS.pop(question_id, None)
 
 
 def cancel_pending_questions_for_run(run_id: str) -> int:
@@ -235,6 +241,7 @@ def make_interaction_tools(
         options_json: str = "[]",
         header: str = "",
         multi_select: bool = False,
+        blocking: bool = True,
     ) -> str:
         """Ask the user 1-4 structured multiple-choice questions (with automatic Other custom input)."""
         norm_questions, err = _normalize_questions(
@@ -250,6 +257,7 @@ def make_interaction_tools(
         primary = norm_questions[0]
         flat_labels = [o["label"] for o in primary["options"]]
         qid = f"q_{uuid.uuid4().hex[:10]}"
+        is_blocking = bool(blocking)
 
         await event_bus.emit(
             StreamEvent(
@@ -260,6 +268,7 @@ def make_interaction_tools(
                 data={
                     "question_id": qid,
                     "questions": norm_questions,
+                    "blocking": is_blocking,
                     # Legacy flat fields for single-question TUI / listeners
                     "question": primary["question"],
                     "options": flat_labels,
@@ -270,15 +279,30 @@ def make_interaction_tools(
             )
         )
 
-        should_wait = _INTERACTIVE_MODE if wait_for_answer is None else bool(wait_for_answer)
+        should_wait = (_INTERACTIVE_MODE if wait_for_answer is None else bool(wait_for_answer)) and is_blocking
         if not should_wait:
+            if not is_blocking and _INTERACTIVE_MODE:
+                _NON_BLOCKING_QUESTIONS[qid] = {
+                    "run_id": run_id,
+                    "agent_id": agent_id,
+                    "session_id": session_id,
+                    "questions": norm_questions,
+                    "question": primary["question"],
+                }
             return json.dumps(
                 {
                     "asked": True,
+                    "blocking": is_blocking,
                     "question_id": qid,
                     "questions": norm_questions,
                     "question": primary["question"],
                     "options": flat_labels,
+                    "note": (
+                        "Non-blocking question sent to user. Continue working with a sensible default; "
+                        "if the user answers later, their response will arrive as live steering."
+                    )
+                    if not is_blocking
+                    else "",
                 }
             )
 
@@ -379,9 +403,15 @@ def make_interaction_tools(
                 durable=True,
             )
         )
+        note_text = str(ans.get("custom") or ans.get("note") or "").strip()
         if safe_settled["saved"]:
-            return f"Saved `{kname}` directly to `{safe_settled['file_path']}` ({fmt}). The secret value was redacted from chat and memory."
+            msg = f"Saved `{kname}` directly to `{safe_settled['file_path']}` ({fmt}). The secret value was redacted from chat and memory."
+            if note_text:
+                msg += f" User note: {note_text}"
+            return msg
         if safe_settled["skipped"]:
+            if note_text:
+                return f"User skipped saving `{kname}` and added note: {note_text}"
             return f"User skipped saving `{kname}`."
         return f"ERROR: `{kname}` was not saved (no secret_value received; please refresh the Web UI and retry)."
 
@@ -441,6 +471,11 @@ def make_interaction_tools(
                             },
                             "required": ["question", "header", "options", "multiSelect"],
                         },
+                    },
+                    "blocking": {
+                        "type": "boolean",
+                        "description": "Set to false for non-blocking/optional questions so you can keep working immediately while the user answers; their answer arrives later as steering. Defaults to true.",
+                        "default": True,
                     },
                 },
                 "required": ["questions"],

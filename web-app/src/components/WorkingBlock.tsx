@@ -37,7 +37,7 @@ const WEB_TOOLS = new Set(['web_search', 'web_fetch', 'browser']);
 const MEMORY_TOOLS = new Set(['memory_read', 'memory_write', 'memory_search']);
 const TODO_TOOLS = new Set(['todo_write', 'todo_read']);
 
-type GroupKind = 'thought' | 'read' | 'write' | 'search' | 'cmd' | 'web' | 'memory' | 'todo' | 'steer' | 'other';
+type GroupKind = 'thought' | 'read' | 'write' | 'search' | 'cmd' | 'web' | 'memory' | 'todo' | 'steer' | 'question' | 'other';
 
 interface FileRef {
   path: string;
@@ -327,6 +327,23 @@ function buildFeedGroups(steps: WorkingStep[]): FeedGroup[] {
       pendingNarrations = [];
       continue;
     }
+    if (st.kind === 'question') {
+      const qLine = st.text.replace(/\s+/g, ' ').trim();
+      groups.push({
+        id: `q_${i}`,
+        kind: 'question',
+        folderKey: '',
+        title: qLine.length > 68 ? `${qLine.slice(0, 68)}…` : qLine,
+        meta: st.answered ? (st.answered === 'Skipped' ? 'skipped' : 'answered') : 'question',
+        status: 'ok',
+        thoughts: [st.answered ? `${st.text}\n\nAnswered: ${st.answered}` : st.text],
+        narrations: pendingNarrations,
+        files: [],
+        tools: [],
+      });
+      pendingNarrations = [];
+      continue;
+    }
 
     if (st.kind === 'tool') {
       const toolName = st.toolName || 'tool';
@@ -442,6 +459,7 @@ export function WorkingBlock({
 
   const toolSteps = useMemo(() => steps.filter((s) => s.kind === 'tool'), [steps]);
   const thoughtSteps = useMemo(() => steps.filter((s) => s.kind === 'thinking'), [steps]);
+  const questionSteps = useMemo(() => steps.filter((s) => s.kind === 'question'), [steps]);
   const injectionSteps = useMemo(() => steps.filter((s) => s.kind === 'injection'), [steps]);
   const groups = useMemo(() => buildFeedGroups(steps), [steps]);
   const totalWritten = useMemo(() => {
@@ -457,7 +475,7 @@ export function WorkingBlock({
   const isRunning = Boolean(isStreaming || liveAction || toolSteps.some((t) => t.status === 'running'));
 
   // Zero-tool turn -> clean whisper Thought toggle
-  if (toolSteps.length === 0) {
+  if (toolSteps.length === 0 && questionSteps.length === 0) {
     const hasContent = thoughtSteps.some((t) => t.text.trim().length > 0) || injectionSteps.length > 0;
     const timingLabel = ttftMs && ttftMs > 0 ? `${(ttftMs / 1000).toFixed(1)}s` : '';
     const open = isRunning || thoughtOnlyOpen;
@@ -535,6 +553,7 @@ export function WorkingBlock({
           <span className="feed-head-meta">
             {thoughtSteps.length > 0 ? `${thoughtSteps.length} thought${thoughtSteps.length !== 1 ? 's' : ''} · ` : ''}
             {toolSteps.length} tool{toolSteps.length !== 1 ? 's' : ''}
+            {questionSteps.length > 0 ? ` · ${questionSteps.length} question${questionSteps.length !== 1 ? 's' : ''}` : ''}
             {totalWritten > 0 ? ` · ${totalWritten} written` : ''}
           </span>
         </button>
