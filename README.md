@@ -21,6 +21,10 @@ The lightest, zero-pip-dependency Python agent runtime & local Web UI for develo
   <a href="https://pypi.org/project/zeroharness/"><img src="https://img.shields.io/pypi/dm/zeroharness?style=for-the-badge&logo=pypi&logoColor=white&color=orange" alt="PyPI Downloads"></a>
 </p>
 
+<p align="center">
+  <img src="docs/assets/zeroharness-demo.gif" alt="ZeroHarness Web UI Demo" width="100%" />
+</p>
+
 ---
 
 ## Highlights
