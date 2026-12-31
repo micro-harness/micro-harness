@@ -6,9 +6,9 @@
 
 # ZeroHarness v0.4.18 - Developer Preview
 
-> **WARNING - Developer Preview (Breaking Changes Possible):** `zeroharness` (`v0.4.18`) ships the **zero-dependency Python agent runtime** and **bundled local Web UI**. The legacy TypeScript/Python TUI is **discontinued** and cut off at **`v0.4.0`** (last updated version). Public Python APIs, REST/SSE/WebSocket event schemas, SQLite storage layout, tool signatures, and CLI flags may evolve before `v1.0.0`.
+> **Developer Preview (`v0.4.18`, Co-building with developers):** `zeroharness` ships a **zero-pip-dependency Python agent runtime (`dependencies = []`)** and a **pre-built local Web UI** bundled in the wheel (Node.js `22+` is only needed if you develop `web-app/`). Public Python APIs, REST/SSE/WebSocket event schemas, SQLite storage layout, and CLI flags may evolve before `v1.0.0`. The legacy TypeScript/Python TUI is discontinued and cut off at `v0.4.0`.
 
-Ultra-lightweight, zero-dependency Python agent runtime by **TrixSec** with grounded non-hallucinating `MEMORY.md`, cache-stable deferred `tool_search`, streaming read-only tool pre-execution, 4-pass fuzzy edits, blocking `ask_user` prompts, non-blocking swarm delegation with live steering, idle session recaps, per-model reasoning effort tiers, live WebSocket CDP browser, built-in workspace file explorer/editor, Mirage image perception, Intelligent UI, and SSE/REST streaming.
+The lightest, zero-pip-dependency Python agent runtime & local Web UI for developers, built in the open by **TrixSec**, featuring grounded non-hallucinating `MEMORY.md`, cache-stable deferred `tool_search`, streaming read-only tool pre-execution, 4-pass fuzzy edits, on-demand `/connector` MCP builder, non-blocking questions & live steering, interactive Approval Dock, live WebSocket CDP browser, built-in workspace file explorer/editor, Mirage image perception, and SSE/REST streaming.
 
 [![PyPI](https://img.shields.io/pypi/v/zeroharness.svg)](https://pypi.org/project/zeroharness/)
 [![Python](https://img.shields.io/badge/python-3.11%2B-blue.svg)](https://www.python.org/)
@@ -331,6 +331,12 @@ Software: Python `3.11+` (core has zero pip deps). Node.js `22+` only needed for
 - [docs/benchmark.md](docs/benchmark.md) - Full historical log of Runs 1-19.
 - [src/harness/tools/README.md](src/harness/tools/README.md) - Per-tool directory map.
 - [SOUL.md](SOUL.md) & [personality.yaml](personality.yaml) - Decoupled agent identity, voice, and per-role swarm overlays.
+
+---
+
+## Contributing
+
+Contributions are welcome! Feel free to open an issue or pull request on [GitHub](https://github.com/zeroharness-ai/zeroharness).
 
 ---
 
