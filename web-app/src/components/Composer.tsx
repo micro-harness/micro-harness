@@ -249,7 +249,7 @@ export function Composer({
       : [];
 
   const selectSlashItem = (item: { cmd: string; kind?: string }) => {
-    if (item.cmd === '/plugin' || item.kind === 'skill') {
+    if (item.cmd === '/plugin' || item.kind === 'skill' || item.kind === 'connector') {
       setText(`${item.cmd} `);
       setSlashIdx(0);
       return;
@@ -276,8 +276,8 @@ export function Composer({
           setSlashIdx(0);
           return;
         }
-        if (picked.kind === 'skill') {
-          // If user typed exact skill command without args and pressed Enter, run it directly as a prompt.
+        if (picked.kind === 'skill' || picked.kind === 'connector') {
+          // If user typed exact skill/connector command without args and pressed Enter, run it directly as a prompt.
           if (trimmed.toLowerCase() === picked.cmd.toLowerCase()) {
             const imgs = images;
             sessionDrafts.delete(sessionId);

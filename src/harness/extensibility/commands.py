@@ -630,4 +630,27 @@ async def execute_slash_command(
     if cmd in workflows:
         return {"ok": True, "command": cmd, "run_prompt": workflows[cmd] + (f"\nFocus: {arg}" if arg else "")}
 
+    # Connector slash commands (e.g. /instagram, /devto, /linear)
+    from .connectors import ConnectorStore
+
+    cstore = ConnectorStore(storage_dir=storage)
+    slug = cmd.lstrip("/").lower()
+    for c in cstore.list_connectors():
+        if str(c.get("id") or "").strip().lower() == slug:
+            tools_desc: list[str] = []
+            for t in (c.get("read_only_tools") or []) + (c.get("write_delete_tools") or []):
+                if isinstance(t, dict) and t.get("name"):
+                    tools_desc.append(f"- `{t['name']}`: {t.get('desc') or t.get('label') or ''}")
+            tool_block = ("\nAvailable tools (use `tool_search` if deferred):\n" + "\n".join(tools_desc)) if tools_desc else ""
+            req = arg or f"Check status or help me use the {c.get('name', slug)} connector."
+            return {
+                "ok": True,
+                "command": cmd,
+                "run_prompt": (
+                    f"<connector-command name=\"{c.get('name', slug)}\" id=\"{slug}\">\n"
+                    f"Use the `{slug}` MCP connector tools for this request.{tool_block}\n"
+                    f"</connector-command>\n{req}"
+                ),
+            }
+
     return {"ok": False, "error": f"Unknown command: {cmd}"}

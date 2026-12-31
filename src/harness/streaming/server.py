@@ -1099,6 +1099,21 @@ class SSEServer:
                                 "kind": "skill",
                                 "plugin": sk.plugin,
                             })
+                from ..extensibility.connectors import ConnectorStore
+
+                cstore = ConnectorStore(storage_dir=getattr(self.runtime, "_storage_path", None))
+                for c in cstore.list_connectors():
+                    cid = str(c.get("id") or "").strip()
+                    if not cid:
+                        continue
+                    ccmd = f"/{cid}"
+                    if ccmd.lower() not in seen:
+                        seen.add(ccmd.lower())
+                        cmds.append({
+                            "cmd": ccmd,
+                            "desc": str(c.get("tagline") or f"Use {c.get('name', cid)} connector"),
+                            "kind": "connector",
+                        })
                 await self._send_json(writer, "200 OK", {"commands": cmds})
                 return
 

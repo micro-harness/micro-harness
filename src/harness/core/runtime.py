@@ -1062,6 +1062,30 @@ class Runtime:
                         if slash_cmd_args:
                             expanded += f"\n\n<command-args>\n{slash_cmd_args}\n</command-args>"
                         ctx.add_message(Message(role=Role.USER, content=expanded))
+                    elif slash_cmd_name.lower() not in builtin_cmds:
+                        from ..extensibility.connectors import ConnectorStore
+
+                        cstore = ConnectorStore(storage_dir=self._storage_path)
+                        for c in cstore.list_connectors():
+                            if str(c.get("id") or "").strip().lower() == slash_cmd_name.lower():
+                                t_lines = [
+                                    f"- `{t['name']}`: {t.get('desc') or t.get('label') or ''}"
+                                    for t in (c.get("read_only_tools") or []) + (c.get("write_delete_tools") or [])
+                                    if isinstance(t, dict) and t.get("name")
+                                ]
+                                t_block = ("\nAvailable tools (discover via `tool_search` if deferred):\n" + "\n".join(t_lines)) if t_lines else ""
+                                ctx.add_message(
+                                    Message(
+                                        role=Role.USER,
+                                        content=(
+                                            f"<connector-command name=\"{c.get('name', slash_cmd_name)}\" id=\"{slash_cmd_name.lower()}\">\n"
+                                            f"Use the `{slash_cmd_name.lower()}` MCP connector tools for this request.{t_block}\n"
+                                            f"</connector-command>"
+                                            + (f"\n\n<command-args>\n{slash_cmd_args}\n</command-args>" if slash_cmd_args else "")
+                                        ),
+                                    )
+                                )
+                                break
 
         if combined_ctx:
             ctx.variables["_auto_memory"] = combined_ctx
