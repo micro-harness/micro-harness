@@ -1,10 +1,10 @@
-# `microharness` v0.1.0 Benchmarks
+# `zeroharness` v0.1.0 Benchmarks
 
 Running log of performance, space/time complexity, and live end-to-end verification benchmarks across development phases.
 
 Reproduce with:
 ```powershell
-python micro-harness/benchmarks/run_benchmarks.py
+python zeroharness/benchmarks/run_benchmarks.py
 ```
 
 ---
