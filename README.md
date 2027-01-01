@@ -6,9 +6,7 @@
 
 # ZeroHarness v0.4.18 - Developer Preview
 
-<p align="center">
-  <img src="docs/assets/zeroharness-demo.gif" alt="ZeroHarness Web UI Demo" width="100%" />
-</p>
+![ZeroHarness Web UI Demo](https://raw.githubusercontent.com/zeroharness-ai/zeroharness/main/docs/assets/zeroharness-demo.gif)
 
 > **Developer Preview (`v0.4.18`, Co-building with developers):** `zeroharness` ships a **zero-pip-dependency Python agent runtime (`dependencies = []`)** and a **pre-built local Web UI** bundled in the wheel (Node.js `22+` is only needed if you develop `web-app/`). Public Python APIs, REST/SSE/WebSocket event schemas, SQLite storage layout, and CLI flags may evolve before `v1.0.0`. The legacy TypeScript/Python TUI is discontinued and cut off at `v0.4.0`.
 
