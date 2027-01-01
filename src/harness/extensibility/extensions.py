@@ -236,6 +236,15 @@ class ExtensionManager:
         self.mcps: dict[str, McpServerRecord] = {}
         self._load()
 
+    def reload(self) -> None:
+        """Reload persisted marketplaces, plugins, and MCP servers from disk."""
+        if self._state_file is None or not self._state_file.is_file():
+            return
+        self.marketplaces.clear()
+        self.plugins.clear()
+        self.mcps.clear()
+        self._load()
+
     def _load(self) -> None:
         if self._state_file is None or not self._state_file.is_file():
             return

@@ -1,7 +1,7 @@
-# `microharness` v0.1.0 Developer Cookbook
+# ZeroHarness `v0.4.19` Developer Cookbook
 
-Micro recipes + deep integration guide for `micro-harness` (`agentic-harness`).
-Zero required runtime dependencies (`dependencies = []`, `requires-python = ">=3.11"`).
+Micro recipes + deep integration guide for `zeroharness` (`micro-harness`).
+Zero Python runtime dependencies (`dependencies = []`, `requires-python = ">=3.11"`), pre-built Web UI (`zeroharness web`), on-demand `/connector` MCPs, `/plan` mode, `ask_secret`, and non-blocking `ask_user`.
 
 ---
 

@@ -5595,7 +5595,7 @@ textarea:focus-visible {
    Elevated Hairline Feed (Long-Horizon Friendly WorkingBlock)
    ============================================================================ */
 .feed-root {
-  margin: 4px 0 8px;
+  margin: 4px auto 8px;
 }
 
 .feed-head {

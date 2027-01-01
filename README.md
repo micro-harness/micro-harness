@@ -4,11 +4,11 @@
   <img src="https://raw.githubusercontent.com/zeroharness-ai/zeroharness/main/assets/zeroharness-logo.svg" alt="ZeroHarness" width="540" />
 </p>
 
-# ZeroHarness v0.4.18 - Developer Preview
+# ZeroHarness v0.4.19 - Developer Preview
 
 ![ZeroHarness Web UI Demo](https://raw.githubusercontent.com/zeroharness-ai/zeroharness/main/docs/assets/zeroharness-demo.gif)
 
-> **Developer Preview (`v0.4.18`, Co-building with developers):** `zeroharness` ships a **zero-pip-dependency Python agent runtime (`dependencies = []`)** and a **pre-built local Web UI** bundled in the wheel (Node.js `22+` is only needed if you develop `web-app/`). Public Python APIs, REST/SSE/WebSocket event schemas, SQLite storage layout, and CLI flags may evolve before `v1.0.0`. The legacy TypeScript/Python TUI is discontinued and cut off at `v0.4.0`.
+> **Developer Preview (`v0.4.19`, Co-building with developers):** `zeroharness` ships a **zero-pip-dependency Python agent runtime (`dependencies = []`)** and a **pre-built local Web UI** bundled in the wheel (Node.js `22+` is only needed if you develop `web-app/`). Public Python APIs, REST/SSE/WebSocket event schemas, SQLite storage layout, and CLI flags may evolve before `v1.0.0`. The legacy TypeScript/Python TUI is discontinued and cut off at `v0.4.0`.
 
 The lightest, zero-pip-dependency Python agent runtime & local Web UI for developers, built in the open by **TrixSec**, featuring grounded non-hallucinating `MEMORY.md`, cache-stable deferred `tool_search`, streaming read-only tool pre-execution, 4-pass fuzzy edits, on-demand `/connector` MCP builder, non-blocking questions & live steering, interactive Approval Dock, live WebSocket CDP browser, built-in workspace file explorer/editor, Mirage image perception, and SSE/REST streaming.
 
@@ -305,6 +305,12 @@ python benchmarks/resource_bench.py --compare benchmarks/baseline.json
 
 ![microharness v0.1.0 vs v0.2.0-dev](benchmarks/benchmark_v010_vs_v020.jpg)
 
+- **Head-to-Head vs Claude Code (`v0.4.18`, `waymap` & `agentic_harness`):**
+  - **Step 1 prompt + tool schema overhead:** `9,995` tokens vs `29,490` (**3.0x leaner**).
+  - **Turn 1 repo audit (`waymap`):** `10` steps / `9` tool calls / **`313,576` input tokens** vs Claude Code's `10` steps / `9` tool calls / `519,985` input tokens (**40% less**).
+  - **Turn 2 multi-file edit + `py_compile`:** `6` steps / `5` tools / **`353,372` input tokens (completed)** vs Claude Code's `95` steps / `92` tools / `10,565,130` input tokens (hit output limit & failed) (**30x fewer tokens**).
+  - **Live 3-subagent core footprint:** **`58.9 MB` WS** (`1` Python process, `9` threads) vs `345.2 MB` WS (`2` processes, `31` threads) for 1 Claude Code session (**5.9x lighter core**).
+  - **Current test suite:** **`156/156` Python tests passing**.
 - **Official SWE-bench Verified (`libragent-swe-diverse-8`, `v0.2.0-dev`)**: **75.0% (`6/8` repositories solved, `0` exceptions)** across Django, Flask, Pylint, Pytest, scikit-learn, and Sphinx.
 - **Official Terminal-Bench 2.1 (`tb21-code-debug`, `v0.1.0`)**: **66.7%** (`2/3` baseline) and **100%** Docker setup reliability (`14/14` containers, `0` setup errors, `~34-40 MiB` RAM).
 - **`v0.2.0-dev` speed & token compression**: Turn-1 `repo_pulse`, batched `read_files`/`multi_edit`, `verify_cmd` fusion, 4-pass `seek_sequence`, `run_python_batch`, read deduplication, and `microCompact` cut tool calls by up to **62.5%** and input tokens by up to **64.4%** (`73/73` Python tests, `5/5` TUI tests, `39.69 MiB` peak RSS). See [docs/BENCHMARK_REPORT_v0.1.0.md](docs/BENCHMARK_REPORT_v0.1.0.md) for the full tables.
@@ -313,7 +319,7 @@ python benchmarks/resource_bench.py --compare benchmarks/baseline.json
 
 ## Minimum and Peak System Requirements
 
-Because LLM inference runs via remote APIs, `microharness` is I/O-bound and runs comfortably on minimal hardware:
+Because LLM inference runs via remote APIs, ZeroHarness is I/O-bound and runs comfortably on minimal hardware:
 
 | Tier | CPU | RAM | Storage | Notes |
 |---|---|---|---|---|
@@ -330,9 +336,9 @@ Software: Python `3.11+` (core has zero pip deps). Node.js `22+` only needed for
 - [REFERENCE.md](REFERENCE.md) - Complete living manual of CLI flags, env vars, REST/SSE endpoints, event types, `Runtime`/`Agent` params, built-in tools, hot-reload plugin API, and TUI shortcuts.
 - [docs/README.md](docs/README.md) - Documentation index (cookbook, benchmarks, release notes).
 - [docs/cookbook.md](docs/cookbook.md) - Step-by-step developer integration guide.
-- [docs/benchmark.md](docs/benchmark.md) - Full historical log of Runs 1-19.
+- [docs/benchmark.md](docs/benchmark.md) - Full historical log of Runs 1-21 (including `v0.4.18` vs Claude Code head-to-head).
 - [src/harness/tools/README.md](src/harness/tools/README.md) - Per-tool directory map.
-- [SOUL.md](SOUL.md) & [personality.yaml](personality.yaml) - Decoupled agent identity, voice, and per-role swarm overlays.
+- [personality.yaml](personality.yaml) - Decoupled agent identity, voice, and per-role swarm overlays.
 
 ---
 

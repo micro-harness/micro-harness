@@ -24,6 +24,7 @@ from ..core.types import Message, Role, new_id
 COMMAND_CATALOG: tuple[dict[str, str], ...] = (
     {"cmd": "/help", "desc": "Show help and available commands"},
     {"cmd": "/permissions", "desc": "Show the active permission mode and configured rules"},
+    {"cmd": "/plan", "desc": "Enter read-only Plan Mode (or `/plan exit` to return to workspace-write)"},
     {"cmd": "/compact", "desc": "Compact conversation history into a structured summary"},
     {"cmd": "/context", "desc": "Show live context token breakdown and cache budget"},
     {"cmd": "/btw", "desc": "Ask an ephemeral side-question without altering session history"},
@@ -81,6 +82,31 @@ async def execute_slash_command(
     if cmd == "/help":
         lines = [f"{item['cmd']}: {item['desc']}" for item in COMMAND_CATALOG]
         return {"ok": True, "command": cmd, "output": "Available commands:\n" + "\n".join(lines)}
+
+    if cmd == "/plan":
+        from ..core.types import StreamEvent
+
+        if arg.lower() in ("exit", "off", "stop"):
+            await runtime.set_permission_mode(session_id, "workspace-write")
+            await runtime.event_bus.emit(
+                StreamEvent(type="plan.mode", run_id="", agent_id="", session_id=session_id, data={"active": False}, durable=True)
+            )
+            return {"ok": True, "command": cmd, "output": "Exited Plan Mode (permission mode: workspace-write)."}
+        await runtime.set_permission_mode(session_id, "read-only")
+        await runtime.event_bus.emit(
+            StreamEvent(type="plan.mode", run_id="", agent_id="", session_id=session_id, data={"active": True}, durable=True)
+        )
+        if arg:
+            return {
+                "ok": True,
+                "command": cmd,
+                "run_prompt": (
+                    "[PLAN MODE ACTIVE - Read-only] Explore the codebase using non-mutating tools only, "
+                    "design a concrete step-by-step plan, and call `exit_plan_mode(plan_summary=...)` for approval "
+                    f"before editing anything.\nTask: {arg}"
+                ),
+            }
+        return {"ok": True, "command": cmd, "output": "Entered Plan Mode (read-only). Use `/plan exit` to leave."}
 
     if cmd == "/permissions":
         if arg:

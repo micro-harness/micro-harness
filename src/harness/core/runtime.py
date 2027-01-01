@@ -772,9 +772,13 @@ class Runtime:
             for dspec in delegator.tools():
                 tools.register(dspec)
         if self._enable_extensions:
+            from ..swarm.delegation import _IN_CHILD_SUBAGENT
+
+            in_child_subagent = bool(_IN_CHILD_SUBAGENT.get(False))
+            self.extensions.reload()
             for espec in self.extensions.tools():
                 tools.register(espec)
-            if self.extensions.mcps:
+            if self.extensions.mcps and not in_child_subagent:
                 from ..tools.mcp import connect_mcp_servers
 
                 _, mcp_close, mcp_errors = await connect_mcp_servers(

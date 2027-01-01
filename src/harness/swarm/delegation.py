@@ -56,6 +56,9 @@ class SubagentHandle:
     error: str = ""
     worktree: str = ""
     team_name: str = ""
+    scope_path: str = ""
+    tool_count: int = 0
+    last_tool: str = ""
     fork_context: bool = False
     spawned_at: float = field(default_factory=time.perf_counter)
     finished_at: float | None = None
@@ -94,6 +97,9 @@ class SubagentHandle:
             "session_id": self.session_id,
             "worktree": self.worktree,
             "team_name": self.team_name,
+            "scope_path": self.scope_path,
+            "tool_count": self.tool_count,
+            "last_tool": self.last_tool,
             "fork_context": self.fork_context,
             "verdict": verdict,
             "task_preview": self.task_prompt[:200],
@@ -111,6 +117,7 @@ class SubagentDelegator:
         runtime: Runtime,
         *,
         default_model: Any,
+        fast_model: Any = None,
         max_concurrency: int = 8,
         child_tools: tuple[Any, ...] = (),
         registry: LogicalAgentRegistry | None = None,
@@ -118,6 +125,7 @@ class SubagentDelegator:
     ) -> None:
         self.runtime = runtime
         self.default_model = default_model
+        self.fast_model = fast_model
         self.child_tools = child_tools
         self.soul_profile = soul_profile
         self.registry = registry or LogicalAgentRegistry(max_agents=1_000, recent_cap=200)
@@ -212,6 +220,48 @@ class SubagentDelegator:
             )
         )
 
+    def _build_scoped_tools(self, preset: Any, resolved_scope: str) -> tuple[Any, ...]:
+        from ..tools.base import ToolSpec
+
+        effective_tools = self.child_tools
+        if preset is not None and preset.disallowed_tools:
+            effective_tools = tuple(
+                t for t in self.child_tools if getattr(t, "name", "") not in preset.disallowed_tools
+            )
+        if not resolved_scope:
+            return effective_tools
+
+        wrapped: list[Any] = []
+        for t in effective_tools:
+            tname = getattr(t, "name", "")
+            if tname in ("glob_files", "grep_text"):
+                orig_fn = t.fn
+
+                async def _scoped_fn(*args: Any, _orig: Any = orig_fn, _scope: str = resolved_scope, **kwargs: Any) -> Any:
+                    cur_p = str(kwargs.get("path") or "").strip()
+                    if not cur_p or cur_p in (".", "./"):
+                        kwargs["path"] = _scope
+                    res = _orig(*args, **kwargs)
+                    if asyncio.iscoroutine(res):
+                        return await res
+                    return res
+
+                wrapped.append(
+                    ToolSpec(
+                        name=t.name,
+                        fn=_scoped_fn,
+                        description=t.description,
+                        parameters=t.parameters,
+                        access=t.access,
+                        defer_loading=t.defer_loading,
+                        is_concurrency_safe=t.is_concurrency_safe,
+                        timeout_seconds=t.timeout_seconds,
+                    )
+                )
+            else:
+                wrapped.append(t)
+        return tuple(wrapped)
+
     async def spawn(
         self,
         task: str,
@@ -222,11 +272,17 @@ class SubagentDelegator:
         team_name: str = "",
         isolation: str = "",
         model: str = "",
+        scope_path: str = "",
     ) -> SubagentHandle:
+        import os
+        import pathlib
         from .presets import build_fork_child_message, build_worktree_notice, is_in_fork_child, resolve_preset
         from ..tools.deferred_tools import _TEAMS
 
-        is_fork = fork_context or role.strip().lower() == "fork"
+        preset = resolve_preset(role)
+        # Read-only specialist presets (Explore, Plan, Verification) should always run in a clean
+        # context so parent exploration noise / fork directives never derail them.
+        is_fork = (fork_context or role.strip().lower() == "fork") and not (preset is not None and preset.read_only)
         if is_fork and _IN_CHILD_SUBAGENT.get():
             raise RuntimeError("Recursive fork blocked: fork workers cannot spawn nested forks.")
 
@@ -234,7 +290,6 @@ class SubagentDelegator:
         aid = f"sub_{role.lower().replace(' ', '_')[:20]}"
         sid = f"sess_{tid}"
         state = self.registry.spawn(agent_id=aid, role=role)
-        preset = resolve_preset(role)
         if preset is not None:
             base_instructions = preset.system_prompt
         else:
@@ -246,6 +301,20 @@ class SubagentDelegator:
             from ..core.soul import compose_system_prompt
 
             base_instructions = compose_system_prompt(base_instructions, self.soul_profile, role=role)
+
+        # Optional subdirectory scoping (keeps glob_files/grep_text inside the target repo)
+        resolved_scope = ""
+        if (scope_path or "").strip():
+            ws_root = getattr(self.runtime, "_workspace_root", None) or pathlib.Path.cwd()
+            sp = pathlib.Path(scope_path.strip())
+            cand = (sp if sp.is_absolute() else (pathlib.Path(ws_root) / sp)).resolve()
+            if cand.exists():
+                resolved_scope = str(cand)
+                base_instructions = (
+                    f"{base_instructions}\n\n"
+                    f"[SCOPE RESTRICTION] Focus EXCLUSIVELY on directory: {resolved_scope}. "
+                    f"Pass path=\"{resolved_scope}\" to `glob_files`, `grep_text`, and `read_file`."
+                )
 
         # Optional git worktree isolation
         wt_path_str = ""
@@ -289,14 +358,18 @@ class SubagentDelegator:
                     child_mem.append_session_message(pm)
             effective_task = build_fork_child_message(task)
 
-        effective_tools = self.child_tools
-        if preset is not None and preset.disallowed_tools:
-            effective_tools = tuple(
-                t for t in self.child_tools if getattr(t, "name", "") not in preset.disallowed_tools
-            )
+        effective_tools = self._build_scoped_tools(preset, resolved_scope)
 
-        # Forks always inherit parent model (model override ignored per AgentTool spec)
-        chosen_model = self.default_model if (is_fork or not (model or "").strip()) else model.strip()
+        # Forks always inherit parent model; Explore optionally routes to configured fast_model
+        explore_env = os.environ.get("ZEROHARNESS_EXPLORE_MODEL", "").strip()
+        if is_fork:
+            chosen_model = self.default_model
+        elif (model or "").strip():
+            chosen_model = model.strip()
+        elif role.strip().lower() == "explore" and (self.fast_model or explore_env):
+            chosen_model = self.fast_model or explore_env
+        else:
+            chosen_model = self.default_model
         child = Agent(
             id=aid,
             model=chosen_model,
@@ -313,12 +386,51 @@ class SubagentDelegator:
             session_id=sid,
             worktree=f"wt-{tid}" if wt_path_str else "",
             team_name=clean_team,
+            scope_path=resolved_scope,
             fork_context=is_fork,
         )
         self._handles[tid] = handle
 
         async def _runner() -> None:
             tok = _IN_CHILD_SUBAGENT.set(True)
+            last_prog_ts = 0.0
+
+            def _on_child_ev(ev: StreamEvent) -> None:
+                nonlocal last_prog_ts
+                if ev.session_id != sid:
+                    return
+                if ev.type == "tool.call":
+                    handle.tool_count += 1
+                    handle.last_tool = str(ev.data.get("name") or "")
+                elif ev.type == "step.end":
+                    u = ev.data.get("usage")
+                    if isinstance(u, dict):
+                        handle.usage = u
+                else:
+                    return
+                now = time.perf_counter()
+                if now - last_prog_ts >= 1.5:
+                    last_prog_ts = now
+                    try:
+                        asyncio.get_running_loop().create_task(
+                            self._emit(
+                                "subagent.progress",
+                                {
+                                    "task_id": handle.task_id,
+                                    "label": handle.label,
+                                    "tool_count": handle.tool_count,
+                                    "last_tool": handle.last_tool,
+                                    "elapsed_ms": round(handle.elapsed_ms, 1),
+                                    "usage": handle.usage,
+                                },
+                                agent_id=aid,
+                                session_id=sid,
+                            )
+                        )
+                    except RuntimeError:
+                        pass
+
+            unsub = self.runtime.event_bus.subscribe(_on_child_ev)
             try:
                 async with self._sem:
                     res = await self.runtime.run(child, effective_task, session_id=sid)
@@ -336,6 +448,7 @@ class SubagentDelegator:
                 handle.error = str(exc)
                 self.registry.terminate(state.id, status="failed")
             finally:
+                unsub()
                 _IN_CHILD_SUBAGENT.reset(tok)
                 handle.finished_at = time.perf_counter()
                 if clean_team and clean_team in _TEAMS:
@@ -367,13 +480,73 @@ class SubagentDelegator:
 
         await self._emit(
             "subagent.spawned",
-            {"task_id": tid, "label": handle.label, "role": role, "task_preview": task[:120]},
+            {"task_id": tid, "label": handle.label, "role": role, "scope_path": resolved_scope, "task_preview": task[:120]},
             agent_id=aid,
             session_id=sid,
         )
         handle._task = asyncio.create_task(_runner())
         # Yield once so the child coroutine starts immediately before parent continues.
         await asyncio.sleep(0)
+        return handle
+
+    async def resume(self, task_id: str, prompt: str) -> SubagentHandle:
+        """Resume an existing subagent session with a follow-up prompt, preserving its history."""
+        from .presets import resolve_preset
+
+        handle = self._handles.get(task_id)
+        if handle is None:
+            raise KeyError(f"Unknown subagent task_id: {task_id}")
+        if handle.status == "running":
+            raise RuntimeError(f"Subagent {task_id} is still running.")
+        preset = resolve_preset(handle.role)
+        base_instructions = preset.system_prompt if preset is not None else (
+            f"You are a focused {handle.role} subagent. Complete the assigned task accurately and concisely."
+        )
+        if handle.scope_path:
+            base_instructions = (
+                f"{base_instructions}\n\n"
+                f"[SCOPE RESTRICTION] Focus EXCLUSIVELY on directory: {handle.scope_path}."
+            )
+        effective_tools = self._build_scoped_tools(preset, handle.scope_path)
+        child = Agent(id=handle.agent_id, model=self.default_model, instructions=base_instructions, tools=effective_tools)
+        handle.status = "running"
+        handle.error = ""
+        handle.finished_at = None
+        handle.task_prompt = prompt
+
+        async def _resume_runner() -> None:
+            tok = _IN_CHILD_SUBAGENT.set(True)
+            try:
+                async with self._sem:
+                    res = await self.runtime.run(child, prompt, session_id=handle.session_id)
+                handle.usage = res.usage.to_dict()
+                if res.status == RunStatus.COMPLETED:
+                    handle.status = "completed"
+                    handle.output = res.output
+                else:
+                    handle.status = "failed"
+                    handle.error = res.error or f"status={res.status}"
+            except Exception as exc:
+                handle.status = "failed"
+                handle.error = str(exc)
+            finally:
+                _IN_CHILD_SUBAGENT.reset(tok)
+                handle.finished_at = time.perf_counter()
+                self._pending_completions.append(handle)
+                await self._emit(
+                    "subagent.completed",
+                    {
+                        "task_id": handle.task_id,
+                        "label": handle.label,
+                        "status": handle.status,
+                        "elapsed_ms": round(handle.elapsed_ms, 1),
+                        "usage": handle.usage,
+                    },
+                    agent_id=handle.agent_id,
+                    session_id=handle.session_id,
+                )
+
+        handle._task = asyncio.create_task(_resume_runner())
         return handle
 
     async def wait(self, task_id: str, *, timeout_seconds: float = 120.0) -> SubagentHandle:
@@ -425,11 +598,13 @@ class SubagentDelegator:
             team_name: str = "",
             isolation: str = "",
             model: str = "",
+            scope_path: str = "",
         ) -> str:
             """Launch a new background subagent (`Explore` | `Plan` | `Verification` | `general-purpose` | `fork`) for independent multi-step tasks.
 
-            - Set `role="fork"` or `fork_context=True` to inherit full conversation context (model override is ignored for forks).
-            - Set `role="Explore"` or `role="Plan"` for read-only codebase research/architecture.
+            - Set `role="Explore"` or `role="Plan"` (with `fork_context=False`) for clean, read-only codebase research/architecture.
+            - Set `scope_path` (e.g. `"codex"`) to lock `glob_files` / `grep_text` inside a specific subdirectory.
+            - Set `role="fork"` only when the child must inherit the exact parent conversation history.
             - Set `team_name` to join an active team created by `team_create`.
             - Set `isolation="worktree"` to run inside a temporary git worktree (auto-cleaned if unchanged).
             """
@@ -441,11 +616,12 @@ class SubagentDelegator:
                 team_name=team_name,
                 isolation=isolation,
                 model=model,
+                scope_path=scope_path,
             )
             return (
                 f"STARTED task_id={h.task_id} role={h.role} label={h.label} status=running. "
                 "Continue your own parallel task now. Results are delivered automatically when finished; "
-                "only call wait_for_subagent(task_id) if you need to block before proceeding."
+                "use wait_for_subagent(task_ids=[...]) if you need to wait on multiple subagents in one call."
             )
 
         @make_tool
@@ -463,25 +639,48 @@ class SubagentDelegator:
             return f"task_id={h.task_id} status=failed error={h.error}"
 
         @make_tool
-        async def wait_for_subagent(task_id: str, timeout_seconds: float = 120.0) -> str:
-            """Wait for a delegated subagent to finish and return its full result."""
+        async def wait_for_subagent(
+            task_id: str = "",
+            task_ids: list[str] | None = None,
+            timeout_seconds: float = 120.0,
+        ) -> str:
+            """Wait for one (`task_id`) or multiple (`task_ids`) delegated subagents in parallel and return their results."""
+            ids = [t for t in (task_ids or []) if str(t).strip()]
+            if task_id and task_id.strip() and task_id.strip() not in ids:
+                ids.insert(0, task_id.strip())
+            if not ids:
+                return "ERROR: Provide task_id or task_ids."
+
+            async def _one(tid: str) -> str:
+                try:
+                    h = await delegator.wait(tid, timeout_seconds=timeout_seconds)
+                except KeyError as exc:
+                    return f"ERROR ({tid}): {exc}"
+                except TimeoutError:
+                    return f"ERROR: Timed out waiting for {tid} after {timeout_seconds}s"
+                if h.status == "completed":
+                    return (
+                        f"COMPLETED task_id={h.task_id} label={h.label} elapsed_ms={h.elapsed_ms:.0f} waited_ms={h.waited_ms:.0f}\n"
+                        f"RESULT:\n{h.output}"
+                    )
+                return f"FAILED task_id={h.task_id} label={h.label} error={h.error}"
+
+            results = await asyncio.gather(*(_one(tid) for tid in ids))
+            return "\n\n---\n\n".join(results)
+
+        @make_tool
+        async def resume_subagent(task_id: str, prompt: str) -> str:
+            """Resume an existing finished/failed subagent session with a follow-up prompt, preserving its context."""
             try:
-                h = await delegator.wait(task_id, timeout_seconds=timeout_seconds)
-            except KeyError as exc:
+                h = await delegator.resume(task_id, prompt)
+            except (KeyError, RuntimeError) as exc:
                 return f"ERROR: {exc}"
-            except TimeoutError:
-                return f"ERROR: Timed out waiting for {task_id} after {timeout_seconds}s"
-            if h.status == "completed":
-                return (
-                    f"COMPLETED task_id={h.task_id} elapsed_ms={h.elapsed_ms:.0f} waited_ms={h.waited_ms:.0f}\n"
-                    f"RESULT:\n{h.output}"
-                )
-            return f"FAILED task_id={h.task_id} error={h.error}"
+            return f"RESUMED task_id={h.task_id} label={h.label} status=running."
 
         @make_tool
         def interrupt_subagent(task_id: str) -> str:
             """Interrupt a running delegated subagent."""
-            h = delegator.handles.get(task_id)
+            h = delegator._handles.get(task_id)
             if h is None:
                 return f"ERROR: Unknown task_id={task_id}"
             if h.status != "running":
@@ -494,4 +693,4 @@ class SubagentDelegator:
             return f"interrupted task_id={task_id}"
 
         wait_for_subagent.timeout_seconds = 600.0  # type: ignore[attr-defined]
-        return (spawn_subagent, check_subagent, wait_for_subagent, interrupt_subagent)
+        return (spawn_subagent, check_subagent, wait_for_subagent, resume_subagent, interrupt_subagent)

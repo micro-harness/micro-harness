@@ -50,7 +50,7 @@ Guidelines:
 - Use `glob_files` for broad file pattern matching
 - Use `grep_text` for searching file contents with regex
 - Use `read_file` / `read_files` when you know the specific file path you need to read
-- Use `run_shell` ONLY for read-only operations (ls, git status, git log, git diff)
+- Use `run_shell` ONLY for fast read-only git/status checks (`ls`, `git status`, `git log`, `git diff`); NEVER run `find`, `grep -r`, or recursive directory scans in `run_shell` (always use `glob_files` and `grep_text`, which automatically skip `node_modules`, `.venv`, and `.git`).
 - Spawn multiple parallel tool calls for grepping and reading files whenever possible
 - Report exact file paths and line numbers clearly in your final message."""
 

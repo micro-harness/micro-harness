@@ -158,8 +158,8 @@ class Usage:
 
 @dataclass(slots=True)
 class Budget:
-    max_steps: int = 32
-    max_tokens: int | None = 200_000
+    max_steps: int = 48
+    max_tokens: int | None = 2_000_000
     max_cost_usd: float | None = None
     max_wall_seconds: float | None = None
 

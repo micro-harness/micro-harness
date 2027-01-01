@@ -25,15 +25,16 @@ Use the host's available shell, image viewer, and question tool. Always use your
 
 ## First run and setup
 
-On the first invocation in a session:
+On the first invocation in a session (pass `--source` when you already have the video path/URL so setup can check whether the file even has an audio stream):
 
 ```bash
-python3 "${SKILL_DIR}/scripts/setup.py" --json
+python3 "${SKILL_DIR}/scripts/setup.py" --json --source "<URL-or-local-path>"
 ```
 
 - `can_proceed` depends on base binaries for the local engine, not optional credentials. If it is false, run `setup.py` and confirm the binaries become available. macOS uses Homebrew; other systems get package commands. Do not use sudo automatically. With the Gemini engine (`engine` is `gemini`, `binaries_required` false), missing `ffmpeg`/`yt-dlp` do not block YouTube URLs but are still needed for other URLs and for `--engine local`; mention `missing_binaries` only when that matters.
 - If `first_run` is false and (`engine` is `gemini` or `backend_ready` is true), proceed without announcing successful setup or asking preferences again. Existing installations without a backend setting retain `auto` (Groq key first, then OpenAI).
-- If `first_run` is true, OR (`engine` is `local` and `backend_ready` is false), **STOP before running `watch.py`** and ask the user via `ask_user` / `AskUserQuestion` (do NOT run `watch.py` first or assume native captions exist). If `first_run` is true, ask the engine question first, then (local engine only) the detail and transcription backend choices. If `first_run` is false and only `backend_ready` is false, ask only the transcription backend question (`tinyasr` recommended, `groq`, `openai`, `whisperx`, `none`). The wizard does not inspect RAM, disk, CPU, browser sessions, or other machine state; the user decides from the stated requirements.
+- **Audio pre-check:** If `source_has_audio` is `false` (the video has no audio track, e.g. a silent screen recording), **skip the transcription backend question completely** and pass `--no-whisper` to `watch.py`.
+- If `first_run` is true, OR (`engine` is `local` and `backend_ready` is false and `source_has_audio` is not `false`), **STOP before running `watch.py`** and ask the user via `ask_user` / `AskUserQuestion` (do NOT run `watch.py` first or assume native captions exist). If `first_run` is true, ask the engine question first, then (local engine only) the detail and (only if `source_has_audio` is not `false`) transcription backend choices. If `first_run` is false and only `backend_ready` is false (and `source_has_audio` is not `false`), ask only the transcription backend question (`tinyasr` recommended, `groq`, `openai`, `whisperx`, `none`). The wizard does not inspect RAM, disk, CPU, browser sessions, or other machine state; the user decides from the stated requirements.
 
 **Question 1 — "How should watch view videos?"**
 
@@ -62,7 +63,7 @@ Ask for the default detail, lightest to heaviest:
 
 If the detail question is skipped, retain `balanced`.
 
-Then ask: **For videos without captions, how should watch transcribe?** Present:
+Then (only if `source_has_audio` is not `false`) ask: **For videos without captions, how should watch transcribe?** Present:
 
 1. `tinyasr` (recommended): fast local on-device transcription (`TelegramMessenger/TinyASR`), no API key, ~32 MiB model download, zero PyTorch.
 2. `groq`: fast cloud transcription, needs a Groq key.

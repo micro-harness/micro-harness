@@ -406,3 +406,45 @@ Live measurements via `docker stats --no-stream` against container `microharness
 - **Idle-to-5-concurrent RAM growth**: only **`+1.98 MiB`** from Normal (`44.31 MiB`) to High (`46.29 MiB`) - **`~0.4 MiB` per additional active live session**.
 - **Net I/O (total across all 3 tiers)**: `423 kB` in / `531 kB` out.
 - **Block I/O (total)**: `25.6 MB` read / `1.49 MB` write.
+
+
+---
+
+## Run 21 - Head-to-Head: ZeroHarness v0.4.18 vs Claude Code (`waymap` Audit, Multi-Turn Edit, & Live 3-Subagent Resource Profiling) (2027-01-01)
+
+Real-world head-to-head comparison on `waymap` (external security scanner repo) and `agentic_harness` (3 parallel subagents over `codex`, `opencode`, `PraisonAI`). ZeroHarness ran `nvidia:nvidia/nemotron-3-nano-omni-30b-a3b-reasoning`; Claude Code ran its standard CLI.
+
+### 1. Turn 1: Read-Only Repository Audit (`waymap`)
+
+| Metric | **ZeroHarness v0.4.18** | **Claude Code** |
+|---|---:|---:|
+| **Step 1 `input_tokens`** (System + Tool schemas) | **9,995** (**3.0x leaner**) | 29,490 |
+| **Total Steps** | **10** | **10** |
+| **Total Tool Calls** | **9** (`3 grep_text`, `6 read_file`) | **9** (`1 Glob`, `8 Read`) |
+| **Total `input_tokens`** | **313,576** (**40% less**) | 519,985 |
+| **Cached `input_tokens`** | 263,872 (`84.2%`) | 455,280 (`87.6%`) |
+| **Total `output_tokens`** | 7,004 | **3,153** |
+
+- **Prompt batching impact:** Adding explicit chunk-reading (`150-300` lines / `read_files`) and `grep_text` pattern-combining rules to `DEFAULT_SYSTEM_PROMPT` cut ZeroHarness from an earlier `26` steps / `953,044` tokens down to `10` steps / `313,576` tokens (`-67%`).
+
+### 2. Turn 2: Multi-File Edit + `py_compile` Verification (`waymap`)
+
+| Metric | **ZeroHarness v0.4.18** | **Claude Code** |
+|---|---:|---:|
+| **Outcome** | **Completed** (`py_compile` passed) | **Failed** (hit output token limit twice, blank final output) |
+| **Total Steps** | **6** | 95 (`31 + 63 + 1`) |
+| **Total Tool Calls** | **5** (`3 edit_file`, `2 py_compile`) | 92 (`EnterWorktree`/`ExitWorktree`, `sed -i`, `hexdump`, `od`) |
+| **Total `input_tokens`** | **353,372** (**30x fewer**) | 10,565,130 |
+| **Total `output_tokens`** | **5,083** | 76,514 |
+
+### 3. Live Process & RAM Profiling (3 Parallel Read-Only Subagents)
+
+| Runtime | Processes | Working Set (RAM) | Private RAM | Threads | Handles | CPU % |
+|---|---:|---:|---:|---:|---:|---:|
+| **ZeroHarness Core + 3 Subagents** (`harness.cli web`) | **1** | **58.9 MB** | 83.5 MB | **9** | 332 | 3.32% |
+| **Claude Code (1 active session + PTY host)** | 2 | **345.2 MB** | 328.0 MB | 31 | 371 | 1.95% |
+| **Claude Code CLI daemon + 3 sessions** | 7 | **1,007.2 MB** | 1,043.7 MB | 90 | 1,390 | - |
+
+- **Core advantage:** ZeroHarness runs subagents as `asyncio` tasks inside one Python process (`58.9 MB` WS vs `345.2 MB` for a single Claude Code session).
+- **Identified optimization:** With 3 `stdio` MCP connectors configured (`devto`, `instagram`, `alpaca`), `connect_mcp_servers` spawned `4 x 3 = 12` idle connector subprocesses (`286.6 MB` combined WS) while parent + 3 subagents ran concurrently; sharing/lazy-spawning MCP clients removes that overhead.
+- **Test suite (`v0.4.18`):** `pytest -q` -> **`156 passed, 1 warning in 17.69s`**.

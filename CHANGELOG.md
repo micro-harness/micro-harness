@@ -2,6 +2,25 @@
 
 All notable changes to **ZeroHarness** (`zeroharness`) by **TrixSec** are documented in this file.
 
+## [0.4.19] - 2027-01-01
+
+### Added
+- **Claude Code Subagent Parity Upgrades (`swarm/delegation.py`, `swarm/presets.py`)**:
+  - `scope_path` subdirectory scoping on `spawn_subagent` (wraps `glob_files`/`grep_text` to default `path` to `scope_path`).
+  - Parallel multi-ID `wait_for_subagent(task_id="", task_ids=[...], timeout_seconds=120.0)` via `asyncio.gather`.
+  - Resumable subagents via `resume_subagent(task_id, prompt)` reusing the existing `sess_sub_<id>` session and prompt cache.
+  - Fast-model routing for `Explore` subagents (`fast_model` parameter / `ZEROHARNESS_EXPLORE_MODEL` env var).
+  - Throttled `subagent.progress` heartbeats (`>= 1.5s`) reporting `tool_count`, `last_tool`, `usage`, and `elapsed_ms`.
+- **Plan Mode & Plan Approval Dock (`tools/PlanModeTool/tool.py`, `extensibility/commands.py`, `web-app/src/App.tsx`)**:
+  - Added `/plan` slash command, `EnterPlanMode`/`ExitPlanMode` tools, and Plan Approval Dock in the Web UI.
+- **Hot-Reloadable Extensions & Smart `/watch` Audio Check (`extensibility/extensions.py`, `builtin_skills/watch/`)**:
+  - Added `extensions.reload()` so newly created skills and connectors work immediately in the same session.
+  - Updated `/watch` to skip transcription engine questions when a video has no audio stream.
+
+### Fixed
+- **Subagent & Budget Reliability (`core/types.py`, `core/runtime.py`, `context/prompts.py`, `swarm/delegation.py`)**:
+  - Increased default `Budget.max_tokens` to `2_000_000`, skipped MCP server startup inside child subagents, prevented `Explore`/`Plan`/`Verification` presets from forking parent context, fixed `delegator._handles` in `interrupt_subagent`, and added batching/verification rules to `DEFAULT_SYSTEM_PROMPT`.
+
 ## [0.4.16] - 2026-12-31
 
 ### Fixed

@@ -798,6 +798,12 @@ export function App() {
       updateSessionEntries(targetSid, (prev) => [...prev, { id: nextId('fg'), kind: 'flowgraph', spec: d as unknown as FlowGraphSpec }]);
       return;
     }
+    if (ev.type === 'plan.mode') {
+      const active = Boolean(d.active);
+      setPermissionMode(active ? 'read-only' : 'workspace-write');
+      pushToast(active ? 'Plan Mode: ON (read-only)' : 'Plan Mode: OFF (workspace-write)', 'info');
+      return;
+    }
     if (ev.type === 'approval.requested') {
       const cid = String(d.call_id || '').trim();
       if (cid) {
@@ -1668,12 +1674,12 @@ export function App() {
                     fontWeight: 600,
                     padding: '3px 9px',
                     borderRadius: 999,
-                    border: '1px solid #f59e0b',
-                    background: 'rgba(245, 158, 11, 0.1)',
-                    color: '#fbbf24',
+                    border: `1px solid ${pendingApproval.access === 'plan' ? '#22c55e' : '#f59e0b'}`,
+                    background: pendingApproval.access === 'plan' ? 'rgba(34, 197, 94, 0.1)' : 'rgba(245, 158, 11, 0.1)',
+                    color: pendingApproval.access === 'plan' ? '#4ade80' : '#fbbf24',
                   }}
                 >
-                  Approval required · {pendingApproval.access}
+                  {pendingApproval.access === 'plan' ? 'Plan Approval Required' : `Approval required · ${pendingApproval.access}`}
                 </span>
                 <span style={{ fontFamily: 'var(--font-mono)', fontSize: 12, color: '#ffffff', fontWeight: 600 }}>
                   {pendingApproval.tool}
@@ -1687,15 +1693,17 @@ export function App() {
                   background: '#111111',
                   border: '1px solid #1f1f1f',
                   color: '#d1d5db',
-                  fontFamily: 'var(--font-mono)',
-                  fontSize: 11.5,
-                  maxHeight: 140,
+                  fontFamily: pendingApproval.access === 'plan' ? 'var(--font-sans)' : 'var(--font-mono)',
+                  fontSize: pendingApproval.access === 'plan' ? 12.5 : 11.5,
+                  maxHeight: 220,
                   overflow: 'auto',
                   whiteSpace: 'pre-wrap',
                   wordBreak: 'break-word',
                 }}
               >
-                {JSON.stringify(pendingApproval.args, null, 2)}
+                {pendingApproval.access === 'plan' && typeof pendingApproval.args?.plan === 'string'
+                  ? pendingApproval.args.plan
+                  : JSON.stringify(pendingApproval.args, null, 2)}
               </pre>
               <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8 }}>
                 <button
@@ -1711,7 +1719,7 @@ export function App() {
                     }
                   }}
                 >
-                  Deny
+                  {pendingApproval.access === 'plan' ? 'Revise Plan' : 'Deny'}
                 </button>
                 <button
                   type="button"
@@ -1735,7 +1743,7 @@ export function App() {
                     }
                   }}
                 >
-                  Approve
+                  {pendingApproval.access === 'plan' ? 'Approve Plan & Execute' : 'Approve'}
                 </button>
               </div>
             </div>

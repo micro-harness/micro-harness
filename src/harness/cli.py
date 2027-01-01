@@ -170,7 +170,7 @@ def main(argv: list[str] | None = None) -> int:
         help="Enable built-in fs and shell tools (enabled by default; use --no-coding-tools to disable)",
     )
     parser.add_argument("--max-steps", type=int, default=32, help="Maximum ReAct steps per turn")
-    parser.add_argument("--max-tokens", type=int, default=200_000, help="Maximum cumulative tokens per turn")
+    parser.add_argument("--max-tokens", type=int, default=2_000_000, help="Maximum cumulative tokens per turn")
     parser.add_argument("--max-wall-seconds", type=float, default=None, help="Soft/hard wall-clock budget in seconds")
     parser.add_argument("--verbose", action="store_true", help="Log step numbers, tool outputs, and run errors to stderr")
     parser.add_argument("--trajectory", default=None, help="Optional JSONL path for full run trajectory logging")

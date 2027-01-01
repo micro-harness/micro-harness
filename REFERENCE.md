@@ -1,6 +1,6 @@
-# `microharness` v0.1.0 Reference Manual
+# ZeroHarness `v0.4.19` Reference Manual
 
-Complete, living reference for all CLI flags, environment variables, HTTP/REST & SSE endpoints, Python API parameters, built-in tools, event types, identity config, and resource profiling.
+Complete, living reference for CLI flags (`zeroharness web`, `zeroharness-server`), environment variables, HTTP/REST, SSE & WebSocket endpoints, Python API parameters, built-in tools (including `ask_secret`, non-blocking `ask_user`, `/plan`, `/connector`, and `web_search`), event types, identity config, and resource profiling.
 
 Keep this file updated whenever a parameter, route, tool, or event changes.
 

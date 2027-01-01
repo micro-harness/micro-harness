@@ -141,7 +141,35 @@ def _whisperx_status(cfg, detailed=False):
     return ready
 
 
-def _status(detailed=False):
+def _probe_source_has_audio(source):
+    if not source:
+        return None
+    p = Path(source).expanduser()
+    if not p.is_file():
+        return None
+    ffprobe = _which('ffprobe')
+    if not ffprobe:
+        return None
+    try:
+        res = run_text([ffprobe, '-v', 'error', '-select_streams', 'a', '-show_entries', 'stream=index', '-of', 'csv=p=0', str(p)], timeout=10)
+        if res.returncode == 0:
+            if not (res.stdout or '').strip():
+                return False
+            ffmpeg = _which('ffmpeg')
+            if ffmpeg:
+                v_res = run_text([ffmpeg, '-hide_banner', '-t', '15', '-i', str(p), '-af', 'volumedetect', '-f', 'null', '-'], timeout=15)
+                combined = (v_res.stderr or '') + '\n' + (v_res.stdout or '')
+                import re as _re
+                m = _re.search(r'max_volume:\s*(-?\d+(?:\.\d+)?)\s*dB', combined)
+                if m and float(m.group(1)) <= -70.0:
+                    return False
+            return True
+    except SystemExit:
+        pass
+    return None
+
+
+def _status(detailed=False, source=None):
     missing = _check_binaries()
     _check_file_permissions(CONFIG_FILE)
     cfg = get_config()
@@ -165,7 +193,8 @@ def _status(detailed=False):
               'has_api_key': has_key, 'backend_ready': backend_ready,
               'whisperx_ready': local_ready, 'whisperx_bin': cfg['whisperx_bin'],
               'whisperx_model': cfg['whisperx_model'], 'config_file': str(CONFIG_FILE),
-              'watch_detail': cfg['detail'], 'platform': platform.system()}
+              'watch_detail': cfg['detail'], 'platform': platform.system(),
+              'source_has_audio': _probe_source_has_audio(source)}
     if detailed:
         tools = {}
         for name in REQUIRED_BINARIES:
@@ -191,8 +220,8 @@ def cmd_check():
     return 2
 
 
-def cmd_json():
-    print(json.dumps(_status(detailed=True), indent=2))
+def cmd_json(source=None):
+    print(json.dumps(_status(detailed=True, source=source), indent=2))
     return 0
 
 
@@ -346,12 +375,13 @@ def main():
     parser.add_argument('--backend', choices=['auto', 'tinyasr', 'whisperx', 'groq', 'openai', 'none'])
     parser.add_argument('--detail', choices=sorted(DETAILS))
     parser.add_argument('--engine', choices=sorted(ENGINES))
+    parser.add_argument('--source', default=None, help='Optional video path or URL to probe for audio streams')
     args = parser.parse_args()
     try:
         if args.check:
             return cmd_check()
         if args.json:
-            return cmd_json()
+            return cmd_json(args.source)
         chosen = 'tinyasr' if args.install_tinyasr else ('whisperx' if args.install_whisperx else args.backend)
         return cmd_install(chosen, args.detail, args.engine)
     except (ConfigError, OSError, ValueError) as exc:
