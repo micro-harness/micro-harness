@@ -4,11 +4,11 @@
   <img src="https://raw.githubusercontent.com/zeroharness-ai/zeroharness/main/assets/zeroharness-logo.svg" alt="ZeroHarness" width="540" />
 </p>
 
-# ZeroHarness v0.4.19 - Developer Preview
+# ZeroHarness v0.4.20 - Developer Preview
 
 ![ZeroHarness Web UI Demo](https://raw.githubusercontent.com/zeroharness-ai/zeroharness/main/docs/assets/zeroharness-demo.gif)
 
-> **Developer Preview (`v0.4.19`, Co-building with developers):** `zeroharness` ships a **zero-pip-dependency Python agent runtime (`dependencies = []`)** and a **pre-built local Web UI** bundled in the wheel (Node.js `22+` is only needed if you develop `web-app/`). Public Python APIs, REST/SSE/WebSocket event schemas, SQLite storage layout, and CLI flags may evolve before `v1.0.0`. The legacy TypeScript/Python TUI is discontinued and cut off at `v0.4.0`.
+> **Developer Preview (`v0.4.20`, Co-building with developers):** `zeroharness` ships a **zero-pip-dependency Python agent runtime (`dependencies = []`)** and a **pre-built local Web UI** bundled in the wheel (Node.js `22+` is only needed if you develop `web-app/`). Public Python APIs, REST/SSE/WebSocket event schemas, SQLite storage layout, and CLI flags may evolve before `v1.0.0`. The legacy TypeScript/Python TUI is discontinued and cut off at `v0.4.0`.
 
 The lightest, zero-pip-dependency Python agent runtime & local Web UI for developers, built in the open by **TrixSec**, featuring grounded non-hallucinating `MEMORY.md`, cache-stable deferred `tool_search`, streaming read-only tool pre-execution, 4-pass fuzzy edits, on-demand `/connector` MCP builder, non-blocking questions & live steering, interactive Approval Dock, live WebSocket CDP browser, built-in workspace file explorer/editor, Mirage image perception, and SSE/REST streaming.
 

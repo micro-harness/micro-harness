@@ -2,6 +2,19 @@
 
 All notable changes to **ZeroHarness** (`zeroharness`) by **TrixSec** are documented in this file.
 
+## [0.4.20] - 2027-01-02
+
+### Added
+- **Windows Desktop App & Installer (`desktop/`, `ZeroHarnessSetup.exe`)**:
+  - Native frameless WebView2 desktop wrapper (`ZeroHarness.exe`) with bundled `zeroharness-server` runtime (zero Python setup required), integrated window controls, silent in-place auto-updater (`/S`), and NSIS single-file installer.
+- **Multi-Account Connector Slash Commands (`extensibility/commands.py`, `builtin_skills/connector/SKILL.md`, `PluginsPage.tsx`)**:
+  - Added `/<connector> add-account [label]`, `use-account`, and `accounts` support, plus prefilling `/<connector> add-account ` from the Plugins UI.
+
+### Changed
+- **Web UI Polish (`web-app/src/`)**:
+  - Focused `760px` centered chat spine, matte charcoal palette with WCAG AA+ contrast, `16px` assistant typography, icon-only hover actions, single-row borderless composer controls, inline full-page views for Providers/Plugins/Settings, frosted toast notifications, and isolated Browser panel scroll.
+  - Restored pending `ask_user` / `ask_secret` questions across page refresh and increased question timeout to `1800s`.
+
 ## [0.4.19] - 2027-01-01
 
 ### Added

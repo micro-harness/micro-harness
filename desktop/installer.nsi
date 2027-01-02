@@ -36,7 +36,7 @@ Section "ZeroHarness Desktop" SecMain
   WriteUninstaller "$INSTDIR\Uninstall.exe"
   WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\ZeroHarness" "DisplayName" "ZeroHarness"
   WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\ZeroHarness" "Publisher" "ZeroHarness-AI (TrixSec)"
-  WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\ZeroHarness" "DisplayVersion" "0.4.19"
+  WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\ZeroHarness" "DisplayVersion" "0.4.20"
   WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\ZeroHarness" "DisplayIcon" "$INSTDIR\ZeroHarness.exe"
   WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\ZeroHarness" "UninstallString" '"$INSTDIR\Uninstall.exe"'
 SectionEnd

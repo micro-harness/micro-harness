@@ -1,6 +1,6 @@
 [package]
 name = "zeroharness-desktop"
-version = "0.4.19"
+version = "0.4.20"
 edition = "2021"
 authors = ["ZeroHarness-AI (TrixSec) <realvickyyy@gmail.com>"]
 description = "ZeroHarness Desktop App (WebView2 native wrapper)"

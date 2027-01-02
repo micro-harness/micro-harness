@@ -1,4 +1,4 @@
-# ZeroHarness `v0.4.19` Reference Manual
+# ZeroHarness `v0.4.20` Reference Manual
 
 Complete, living reference for CLI flags (`zeroharness web`, `zeroharness-server`), environment variables, HTTP/REST, SSE & WebSocket endpoints, Python API parameters, built-in tools (including `ask_secret`, non-blocking `ask_user`, `/plan`, `/connector`, and `web_search`), event types, identity config, and resource profiling.
 

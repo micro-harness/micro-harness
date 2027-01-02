@@ -21,3 +21,9 @@ web-app/dist/
 src/harness/web_dist/
 jobs/
 .mh/
+desktop/target/
+desktop/build_py/
+desktop/dist/
+desktop/Cargo.lock
+desktop/debug_*.txt
+tools/tinyasr-cli/target/
