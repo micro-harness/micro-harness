@@ -1,0 +1,84 @@
+name: Desktop Release (Windows + SignPath)
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+
+jobs:
+  build-windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+
+      - name: Build Web UI bundle
+        working-directory: web-app
+        run: |
+          npm ci
+          npm run build:pkg
+
+      - name: Install PyInstaller and bundle zeroharness-server.exe
+        run: |
+          python -m pip install pyinstaller
+          $root = (Get-Location).Path
+          python -m PyInstaller --noconfirm --clean --onedir `
+            --name zeroharness-server `
+            --paths "$root\src" `
+            --distpath "$root\desktop\target\release" `
+            --workpath "$root\desktop\build_py" `
+            --specpath "$root\desktop\build_py" `
+            --exclude-module scipy --exclude-module numpy --exclude-module pytest `
+            --exclude-module matplotlib --exclude-module torch --exclude-module pandas `
+            --exclude-module cv2 --exclude-module PIL --exclude-module IPython `
+            --exclude-module tkinter --exclude-module unittest `
+            --add-data "$root\src\harness\web_dist;harness\web_dist" `
+            --add-data "$root\src\harness\builtin_skills;harness\builtin_skills" `
+            --add-data "$root\src\harness\providers\catalog.json;harness\providers" `
+            "$root\desktop\server_entry.py"
+
+      - name: Build ZeroHarness.exe
+        working-directory: desktop
+        run: |
+          cargo build --release
+          $dll = Get-ChildItem -Path "$env:USERPROFILE\.cargo\registry\src" -Recurse -Filter "WebView2Loader.dll" | Where-Object { $_.FullName -match "x64" } | Select-Object -First 1
+          Copy-Item $dll.FullName ".\target\release\WebView2Loader.dll" -Force
+
+      - name: Package unsigned artifact for SignPath
+        run: |
+          New-Item -ItemType Directory -Force -Path desktop\unsigned | Out-Null
+          Copy-Item desktop\target\release\ZeroHarness.exe desktop\unsigned\
+          Copy-Item -Recurse desktop\target\release\zeroharness-server desktop\unsigned\zeroharness-server
+          Copy-Item desktop\target\release\WebView2Loader.dll desktop\unsigned\
+
+      - name: Sign with SignPath
+        if: ${{ vars.SIGNPATH_ENABLED == 'true' }}
+        uses: signpath/github-action-submit-signing-request@v2
+        with:
+          api-token: ${{ secrets.SIGNPATH_API_TOKEN }}
+          organization-id: "6896fdec-ced6-47d4-9702-5586875228be"
+          project-slug: "zeroharness"
+          signing-policy-slug: "zeroharness"
+          input-artifact-path: desktop/unsigned
+          output-artifact-path: desktop/signed
+          wait-for-completion: true
+
+      - name: Package final zip
+        run: |
+          $srcDir = if (Test-Path "desktop\signed\ZeroHarness.exe") { "desktop\signed" } else { "desktop\unsigned" }
+          New-Item -ItemType Directory -Force -Path desktop\dist | Out-Null
+          Compress-Archive -Path "$srcDir\*" -DestinationPath "desktop\dist\ZeroHarness-win-x64.zip" -Force
+
+      - name: Upload artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: ZeroHarness-win-x64
+          path: desktop/dist/ZeroHarness-win-x64.zip

@@ -150,6 +150,62 @@ function appendWorkingStep(
   return copy;
 }
 
+function parseUiQuestionPayload(
+  d: Record<string, unknown>,
+): { pending: PendingQuestionState | null; displayQ: string; questionId: string } {
+  const qid = String(d.question_id || '').trim();
+  const rawQs = Array.isArray(d.questions) ? d.questions : [];
+  const parsedQs = rawQs
+    .filter((item): item is Record<string, unknown> => Boolean(item && typeof item === 'object'))
+    .map((item) => ({
+      question: String(item.question || '').trim(),
+      header: String(item.header || 'Question').trim(),
+      multiSelect: Boolean(item.multiSelect ?? item.multi_select),
+      options: Array.isArray(item.options)
+        ? item.options
+            .map((o) =>
+              o && typeof o === 'object'
+                ? {
+                    label: String((o as Record<string, unknown>).label || '').trim(),
+                    description: String((o as Record<string, unknown>).description || '').trim(),
+                    preview: (o as Record<string, unknown>).preview ? String((o as Record<string, unknown>).preview) : undefined,
+                  }
+                : { label: String(o).trim(), description: '' },
+            )
+            .filter((o) => o.label)
+        : [],
+    }))
+    .filter((item) => item.question);
+
+  const q = parsedQs[0]?.question || String(d.question || '').trim();
+  const opts = parsedQs[0]?.options.map((o) => o.label) || (Array.isArray(d.options) ? d.options.map((o) => String(o)) : []);
+  const header = parsedQs[0]?.header || (d.header ? String(d.header) : undefined);
+  const multiSelect = parsedQs[0]?.multiSelect ?? Boolean(d.multi_select);
+  if (!q) return { pending: null, displayQ: '', questionId: qid };
+  const questionsList = parsedQs.length
+    ? parsedQs
+    : [{ question: q, header: header || 'Question', options: opts.map((o) => ({ label: o, description: '' })), multiSelect }];
+  const displayQ = questionsList.length > 1
+    ? questionsList.map((item, idx) => `${idx + 1}. **${item.header}:** ${item.question}`).join('\n')
+    : q;
+  const pending = qid
+    ? {
+        questionId: qid,
+        questions: questionsList,
+        question: q,
+        options: opts,
+        header,
+        multiSelect,
+        blocking: d.blocking !== false,
+        isSecret: Boolean(d.is_secret),
+        keyName: d.key_name ? String(d.key_name) : undefined,
+        filePath: d.file_path ? String(d.file_path) : undefined,
+        secretFormat: d.format ? String(d.format) : undefined,
+      }
+    : null;
+  return { pending, displayQ, questionId: qid };
+}
+
 export function App() {
   const api = useMemo(() => new HarnessApi(), []);
   const restoredSidRef = useRef<string | null>(null);
@@ -396,10 +452,27 @@ export function App() {
     };
   }, [api]);
 
+  useEffect(() => {
+    const onFail = (e: Event) => {
+      const msg = (e as CustomEvent<string>).detail || 'Desktop update failed';
+      setUpdatePhase('idle');
+      pushToast(msg, 'err');
+    };
+    window.addEventListener('zh-update-failed', onFail);
+    return () => window.removeEventListener('zh-update-failed', onFail);
+  }, [pushToast]);
+
   const handleApplyUpdate = useCallback(async () => {
     if (updatePhase !== 'idle') return;
     const targetVer = updateInfo?.latest_version || 'latest';
     const prevVer = updateInfo?.current_version || '';
+    const isDesktop = Boolean((window as unknown as { __ZH_DESKTOP__?: boolean }).__ZH_DESKTOP__);
+    if (isDesktop) {
+      setUpdatePhase('updating');
+      pushToast(`Downloading ZeroHarness v${targetVer} installer…`, 'info');
+      (window as unknown as { ipc?: { postMessage: (m: string) => void } }).ipc?.postMessage('apply-update');
+      return;
+    }
     setUpdatePhase('updating');
     pushToast(`Updating ZeroHarness to v${targetVer}…`, 'info');
     try {
@@ -447,10 +520,11 @@ export function App() {
 
   const isEmptySession = entries.length === 0;
   useEffect(() => {
+    if (!isEmptySession) return;
     const host = appShellRef.current;
     if (!host) return;
     return particleBackground(host);
-  }, []);
+  }, [isEmptySession]);
 
   // Subscribe to ALL proactive background runs on this session (automations, schedule_wakeup, etc.)
   const seenBgRunsRef = useRef<Set<string>>(new Set());
@@ -826,55 +900,10 @@ export function App() {
       return;
     }
     if (ev.type === 'ui.question') {
-      const qid = String(d.question_id || '').trim();
-      const rawQs = Array.isArray(d.questions) ? d.questions : [];
-      const parsedQs = rawQs
-        .filter((item): item is Record<string, unknown> => Boolean(item && typeof item === 'object'))
-        .map((item) => ({
-          question: String(item.question || '').trim(),
-          header: String(item.header || 'Question').trim(),
-          multiSelect: Boolean(item.multiSelect ?? item.multi_select),
-          options: Array.isArray(item.options)
-            ? item.options.map((o) =>
-                o && typeof o === 'object'
-                  ? {
-                      label: String((o as Record<string, unknown>).label || '').trim(),
-                      description: String((o as Record<string, unknown>).description || '').trim(),
-                      preview: (o as Record<string, unknown>).preview ? String((o as Record<string, unknown>).preview) : undefined,
-                    }
-                  : { label: String(o).trim(), description: '' },
-              ).filter((o) => o.label)
-            : [],
-        }))
-        .filter((item) => item.question);
-
-      const q = parsedQs[0]?.question || String(d.question || '').trim();
-      const opts = parsedQs[0]?.options.map((o) => o.label) || (Array.isArray(d.options) ? d.options.map((o) => String(o)) : []);
-      const header = parsedQs[0]?.header || (d.header ? String(d.header) : undefined);
-      const multiSelect = parsedQs[0]?.multiSelect ?? Boolean(d.multi_select);
-      if (q) {
-        const questionsList = parsedQs.length
-          ? parsedQs
-          : [{ question: q, header: header || 'Question', options: opts.map((o) => ({ label: o, description: '' })), multiSelect }];
-        const displayQ = questionsList.length > 1
-          ? questionsList.map((item, idx) => `${idx + 1}. **${item.header}:** ${item.question}`).join('\n')
-          : q;
+      const { pending, displayQ, questionId: qid } = parseUiQuestionPayload(d);
+      if (displayQ) {
         mutateSession(targetSid, (st) => {
-          if (qid) {
-            st.pendingQuestion = {
-              questionId: qid,
-              questions: questionsList,
-              question: q,
-              options: opts,
-              header,
-              multiSelect,
-              blocking: d.blocking !== false,
-              isSecret: Boolean(d.is_secret),
-              keyName: d.key_name ? String(d.key_name) : undefined,
-              filePath: d.file_path ? String(d.file_path) : undefined,
-              secretFormat: d.format ? String(d.format) : undefined,
-            };
-          }
+          if (pending) st.pendingQuestion = pending;
           st.entries = appendWorkingStep(st.entries, {
             kind: 'question',
             text: displayQ,
@@ -1203,6 +1232,20 @@ export function App() {
   };
 
   const startNewSession = () => {
+    const curState = sessionStatesRef.current.get(sessionIdRef.current);
+    if (curState && curState.entries.length === 0 && !curState.streaming) {
+      return;
+    }
+    for (const [sid, st] of sessionStatesRef.current.entries()) {
+      if (st.entries.length === 0 && !st.streaming) {
+        sessionIdRef.current = sid;
+        setSessionId(sid);
+        syncStateToView(st);
+        pinnedRef.current = true;
+        setShowJumpBottom(false);
+        return;
+      }
+    }
     const nid = `sess_${Math.random().toString(16).slice(2, 14)}`;
     setTabs((prev) => [...prev.slice(-5), { id: nid, title: `New session ${prev.length + 1}` }]);
     sessionIdRef.current = nid;
@@ -1263,6 +1306,7 @@ export function App() {
       let loadedTps = 0;
       let loadedTodos: TodoItem[] = [];
       let loadedEntries: ChatEntry[] = [];
+      let replayedPendingQuestion: PendingQuestionState | null = null;
       if (events.length) {
         const next: ChatEntry[] = [];
         let pendingSteps: WorkingStep[] = [];
@@ -1344,11 +1388,14 @@ export function App() {
             flushWorking();
             next.push({ id: nextId('fg'), kind: 'flowgraph', spec: d as unknown as FlowGraphSpec });
           } else if (ev.type === 'ui.question') {
-            const qid = String(d.question_id || '').trim();
-            const q = String(d.question || '').trim();
-            if (q) pendingSteps.push({ kind: 'question', text: q, questionId: qid || undefined });
+            const { pending, displayQ, questionId: qid } = parseUiQuestionPayload(d);
+            if (pending) replayedPendingQuestion = pending;
+            if (displayQ) pendingSteps.push({ kind: 'question', text: displayQ, questionId: qid || undefined });
           } else if (ev.type === 'ui.question.settled') {
             const qid = String(d.question_id || '').trim();
+            if (!qid || replayedPendingQuestion?.questionId === qid) {
+              replayedPendingQuestion = null;
+            }
             let summary = '';
             if (d.skipped) {
               const note = d.custom ? String(d.custom).trim() : '';
@@ -1385,6 +1432,7 @@ export function App() {
             const recapText = String(d.recap || '').trim();
             if (recapText) next.push({ id: nextId('recap'), kind: 'recap', text: recapText });
           } else if (ev.type === 'run.end') {
+            replayedPendingQuestion = null;
             flushWorking();
             const out = String(d.output || '').trim();
             if (out) next.push({ id: nextId('a'), kind: 'assistant', text: out, timestamp: typeof ev.ts === 'number' ? ev.ts * 1000 : undefined });
@@ -1417,6 +1465,7 @@ export function App() {
         if (!cur.streaming) {
           cur.entries = loadedEntries;
           cur.todos = loadedTodos;
+          cur.pendingQuestion = replayedPendingQuestion;
           cur.contextTokens = ctxTok;
           cur.cachedTokens = cachedTok;
           cur.ttftMs = loadedTtft;
@@ -1509,13 +1558,30 @@ export function App() {
           sessions={sessions}
           activeId={sessionId}
           todos={todos}
-          onSelectSession={(sid) => void resumeSession(sid)}
-          onNewSession={startNewSession}
-          onOpenProviders={() => setShowProvidersPage(true)}
+          onSelectSession={(sid) => {
+            setShowProvidersPage(false);
+            setShowPluginsPage(false);
+            setModal(null);
+            void resumeSession(sid);
+          }}
+          onNewSession={() => {
+            setShowProvidersPage(false);
+            setShowPluginsPage(false);
+            setModal(null);
+            startNewSession();
+          }}
+          onOpenProviders={() => {
+            setShowPluginsPage(false);
+            setModal(null);
+            setShowProvidersPage(true);
+          }}
           onOpenModal={(v) => {
+            setShowProvidersPage(false);
             if (v === 'extensions') {
+              setModal(null);
               setShowPluginsPage(true);
             } else {
+              setShowPluginsPage(false);
               setModal(v);
             }
           }}
@@ -1553,8 +1619,59 @@ export function App() {
           }}
           onToast={pushToast}
         />
-        <div className={`chat-col${isEmptySession ? ' has-particles' : ''}`}>
-          {(() => {
+        <div className={`chat-col${isEmptySession && !showProvidersPage && !showPluginsPage && !modal ? ' has-particles' : ''}`}>
+          {showProvidersPage ? (
+            <Suspense fallback={null}>
+              <ProvidersPage
+                api={api}
+                activeModel={provider && modelId ? `${provider}:${modelId}` : modelId}
+                onSelectModel={async (spec) => {
+                  await api.updateSettings({ model: spec, session_id: sessionId });
+                  await refreshMeta();
+                }}
+                onClose={() => {
+                  setShowProvidersPage(false);
+                  void refreshMeta();
+                }}
+                onToast={pushToast}
+              />
+            </Suspense>
+          ) : showPluginsPage ? (
+            <Suspense fallback={null}>
+              <PluginsPage
+                api={api}
+                onClose={() => {
+                  setShowPluginsPage(false);
+                  void refreshMeta();
+                }}
+                onTryPrompt={(promptText) => {
+                  setShowPluginsPage(false);
+                  setDraftOverride(promptText);
+                }}
+                onChanged={() => void refreshMeta()}
+                onToast={pushToast}
+              />
+            </Suspense>
+          ) : modal ? (
+            <SettingsModal
+              view={modal}
+              api={api}
+              sessionId={sessionId}
+              onNavigate={setModal}
+              onOpenProvidersPage={() => {
+                setModal(null);
+                setShowProvidersPage(true);
+              }}
+              onOpenPluginsPage={() => {
+                setModal(null);
+                setShowPluginsPage(true);
+              }}
+              onSettingsChanged={refreshMeta}
+              onToast={pushToast}
+            />
+          ) : (
+            <>
+              {(() => {
             const activePortalSub = activePortalTaskId
               ? sessionSubagents.find((s) => s.task_id === activePortalTaskId) || null
               : null;
@@ -1592,8 +1709,26 @@ export function App() {
                   {entries.length === 0 ? (
                     <div className="welcome-hero">
                       <h1>zero<span>harness</span></h1>
-                      <p>Type <code>/</code> for commands</p>
-                      {!hasConfiguredProvider && (
+                      <p>Type <code>/</code> for commands · <code>@</code> to mention files</p>
+                      {hasConfiguredProvider ? (
+                        <div className="starter-chips">
+                          {[
+                            { label: 'Audit codebase', prompt: 'Explore this workspace and summarize the architecture and key modules.' },
+                            { label: 'Fix failing tests', prompt: 'Run the test suite and fix any failing tests.' },
+                            { label: 'Create a connector', prompt: '/connector' },
+                            { label: 'Plan a feature', prompt: 'Enter plan mode and help me design the next feature.' },
+                          ].map((chip) => (
+                            <button
+                              key={chip.label}
+                              type="button"
+                              className="starter-chip"
+                              onClick={() => void sendPrompt(chip.prompt, [])}
+                            >
+                              {chip.label}
+                            </button>
+                          ))}
+                        </div>
+                      ) : (
                         <button
                           type="button"
                           className="welcome-connect-btn"
@@ -1967,7 +2102,7 @@ export function App() {
             <span style={{ display: 'inline-flex', alignItems: 'center', gap: 8, minWidth: 0 }}>
               <button
                 style={{ border: 'none', background: 'transparent', padding: 0, font: 'inherit', color: 'var(--text-muted)' }}
-                title={`${workspaceRoot || 'Select workspace'} (click to open File Explorer)`}
+                title={`${workspaceRoot || 'Select workspace'} · ${sessionId}`}
                 onClick={async () => {
                   try {
                     const r = await api.pickWorkspace({ initial_dir: workspaceRoot || undefined, auto_apply: true });
@@ -1982,24 +2117,21 @@ export function App() {
               >
                 {(workspaceRoot.replace(/\\/g, '/').split('/').filter(Boolean).pop()) || 'workspace'}
               </button>
-              <span>·</span>
-              <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{sessionId}</span>
             </span>
-            <span className="footer-metrics">
-              <span title="Context tokens">
+            <span
+              className="footer-metrics"
+              title={`TTFT: ${ttftMs > 0 ? `${ttftMs} ms` : '-'} · Speed: ${tokPerSec > 0 ? `${tokPerSec.toFixed(1)} tok/s` : '-'} · Cached: ${cachedTokens}`}
+            >
+              <span>
                 ctx {(contextTokens / 1000).toFixed(1)}k
                 {contextWindow > 0
                   ? ` / ${contextWindow >= 1_000_000 ? `${(contextWindow / 1_000_000).toFixed(0)}M` : `${Math.round(contextWindow / 1000)}k`} (${pct}%)`
                   : ''}
               </span>
-              <span>·</span>
-              <span title="Time to first token">ttft {ttftMs > 0 ? `${ttftMs} ms` : '-'}</span>
-              <span>·</span>
-              <span title="Generation speed">{tokPerSec > 0 ? `${tokPerSec.toFixed(1)} tok/s` : '- tok/s'}</span>
-              <span>·</span>
-              <span title="Cached prompt tokens">cached {cachedTokens}</span>
             </span>
           </footer>
+            </>
+          )}
         </div>
         {rightPanel === 'browser' && (
           <Suspense fallback={null}>
@@ -2035,56 +2167,6 @@ export function App() {
           </Suspense>
         )}
       </div>
-      <SettingsModal
-        view={modal}
-        api={api}
-        sessionId={sessionId}
-        onNavigate={setModal}
-        onOpenProvidersPage={() => {
-          setModal(null);
-          setShowProvidersPage(true);
-        }}
-        onOpenPluginsPage={() => {
-          setModal(null);
-          setShowPluginsPage(true);
-        }}
-        onSettingsChanged={refreshMeta}
-        onToast={pushToast}
-      />
-      {showProvidersPage && (
-        <Suspense fallback={null}>
-          <ProvidersPage
-            api={api}
-            activeModel={provider && modelId ? `${provider}:${modelId}` : modelId}
-            onSelectModel={async (spec) => {
-              await api.updateSettings({ model: spec, session_id: sessionId });
-              await refreshMeta();
-            }}
-            onClose={() => {
-              setShowProvidersPage(false);
-              void refreshMeta();
-            }}
-            onToast={pushToast}
-          />
-        </Suspense>
-      )}
-      {showPluginsPage && (
-        <Suspense fallback={null}>
-          <PluginsPage
-            api={api}
-            onClose={() => {
-              setShowPluginsPage(false);
-              void refreshMeta();
-            }}
-            onTryPrompt={(promptText) => {
-              setShowPluginsPage(false);
-              setDraftOverride(promptText);
-            }}
-            onChanged={() => void refreshMeta()}
-            onToast={pushToast}
-          />
-        </Suspense>
-      )}
       {previewImage && (
         <div
           className="img-lightbox-backdrop"

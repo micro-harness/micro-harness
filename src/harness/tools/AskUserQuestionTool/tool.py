@@ -231,7 +231,7 @@ def make_interaction_tools(
     agent_id: str,
     session_id: str,
     wait_for_answer: bool | None = None,
-    timeout_s: float = 300.0,
+    timeout_s: float = 1800.0,
 ) -> tuple[ToolSpec, ...]:
     """Expose `ask_user` (AskUserQuestion) for structured multi-question / MCQ + Other user prompts."""
 

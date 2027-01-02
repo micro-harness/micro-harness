@@ -663,19 +663,21 @@ async def execute_slash_command(
     slug = cmd.lstrip("/").lower()
     for c in cstore.list_connectors():
         if str(c.get("id") or "").strip().lower() == slug:
-            tools_desc: list[str] = []
-            for t in (c.get("read_only_tools") or []) + (c.get("write_delete_tools") or []):
-                if isinstance(t, dict) and t.get("name"):
-                    tools_desc.append(f"- `{t['name']}`: {t.get('desc') or t.get('label') or ''}")
-            tool_block = ("\nAvailable tools (use `tool_search` if deferred):\n" + "\n".join(tools_desc)) if tools_desc else ""
             req = arg or f"Check status or help me use the {c.get('name', slug)} connector."
+            low_arg = (arg or "").strip().lower()
+            if low_arg.startswith(("add-account", "add account", "use-account", "use account", "switch-account", "accounts")):
+                return {
+                    "ok": True,
+                    "command": cmd,
+                    "run_prompt": (
+                        f"Use the `connector` skill (Section 7: Multi-Account Support) for `{slug}`: {req}"
+                    ),
+                }
             return {
                 "ok": True,
                 "command": cmd,
                 "run_prompt": (
-                    f"<connector-command name=\"{c.get('name', slug)}\" id=\"{slug}\">\n"
-                    f"Use the `{slug}` MCP connector tools for this request.{tool_block}\n"
-                    f"</connector-command>\n{req}"
+                    f"Use the `{slug}` MCP connector (`mcp__{slug}__*` via `tool_search`) for this request: {req}"
                 ),
             }
 

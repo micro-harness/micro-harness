@@ -476,45 +476,8 @@ export function ProvidersPage({
   };
 
   return (
-    <div
-      className="modal-backdrop"
-      onClick={(e) => {
-        if (e.target === e.currentTarget) onClose();
-      }}
-    >
-      <div className="modal-card mh-prov-modal" role="dialog" aria-label="Providers">
-        <aside className="sidebar mh-prov-rail">
-          <div className="side-section">
-            <h3>Providers</h3>
-            <button className={`session-item${section === 'all' ? ' active' : ''}`} onClick={() => setSection('all')}>
-              Overview
-            </button>
-            <button className={`session-item${section === 'oauth' ? ' active' : ''}`} onClick={() => setSection('oauth')}>
-              OAuth accounts
-              {connectedOAuthCount > 0 && <span className="mh-rail-count">{connectedOAuthCount}</span>}
-            </button>
-            <button className={`session-item${section === 'cloud' ? ' active' : ''}`} onClick={() => setSection('cloud')}>
-              Cloud API keys
-              {totalConfiguredCloud > 0 && <span className="mh-rail-count">{totalConfiguredCloud}</span>}
-            </button>
-            <button className={`session-item${section === 'custom' ? ' active' : ''}`} onClick={() => setSection('custom')}>
-              Custom endpoints
-              {customList.length > 0 && <span className="mh-rail-count">{customList.length}</span>}
-            </button>
-            <button className={`session-item${section === 'models' ? ' active' : ''}`} onClick={() => setSection('models')}>
-              Active models
-            </button>
-          </div>
-
-          <div className="side-section">
-            <h3>Summary</h3>
-            <div className="side-kv"><span>catalog</span><span>{totalCatalog || 225}</span></div>
-            <div className="side-kv"><span>cloud keys</span><span>{totalConfiguredCloud}</span></div>
-            <div className="side-kv"><span>oauth</span><span>{connectedOAuthCount}/{oauthList.length}</span></div>
-            <div className="side-kv"><span>custom</span><span>{customList.length}</span></div>
-          </div>
-        </aside>
-
+    <div className="zh-page-shell" role="region" aria-label="Providers">
+      <div className="modal-card mh-prov-modal zh-page-card zh-page-centered">
         <div className="mh-prov-main">
           <div className="mh-prov-modal-bar">
             <span className="mh-prov-modal-title">
@@ -529,6 +492,28 @@ export function ProvidersPage({
                       : 'Providers'}
             </span>
             <button className="icon-btn" aria-label="Close" title="Close (Esc)" onClick={onClose}>×</button>
+          </div>
+          <div className="zh-page-tabs" role="tablist">
+            {(
+              [
+                ['all', 'Overview'],
+                ['oauth', `OAuth (${connectedOAuthCount})`],
+                ['cloud', `Cloud (${totalConfiguredCloud})`],
+                ['custom', `Custom (${customList.length})`],
+                ['models', 'Active models'],
+              ] as const
+            ).map(([key, label]) => (
+              <button
+                key={key}
+                type="button"
+                role="tab"
+                aria-selected={section === key}
+                className={`zh-page-tab${section === key ? ' active' : ''}`}
+                onClick={() => setSection(key)}
+              >
+                {label}
+              </button>
+            ))}
           </div>
           <div className="mh-prov-scroll">
           <div className="mh-prov-container">

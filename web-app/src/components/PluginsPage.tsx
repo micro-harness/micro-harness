@@ -432,16 +432,8 @@ export function PluginsPage({
   };
 
   return (
-    <div
-      className="pg-backdrop"
-      role="dialog"
-      aria-modal="true"
-      aria-label="Plugins and Connectors"
-      onClick={(e) => {
-        if (e.target === e.currentTarget) onClose();
-      }}
-    >
-      <div className="pg-shell">
+    <div className="zh-page-shell" role="region" aria-label="Plugins and Connectors">
+      <div className="pg-shell zh-page-card">
         {/* Connector Detail View (e.g. Gmail) */}
         {connDetail ? (
           <>
@@ -608,6 +600,10 @@ export function PluginsPage({
                           type="button"
                           className="pg-reconnect-btn"
                           onClick={() => {
+                            if (onTryPrompt) {
+                              onTryPrompt(`/${connDetail.id} add-account `);
+                              return;
+                            }
                             const nextId = `${connDetail.id}-${Date.now().toString().slice(-4)}`;
                             if (connDetail.id === 'gmail' || connDetail.id.startsWith('gmail-')) {
                               void startGoogleConnect(nextId);

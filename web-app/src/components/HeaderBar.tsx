@@ -46,8 +46,38 @@ export function HeaderBar({
   browserOpen: boolean;
   onOpenSettings: () => void;
 }) {
+  const isDesktop = typeof window !== 'undefined' && Boolean((window as unknown as { __ZH_DESKTOP__?: boolean }).__ZH_DESKTOP__);
+  const sendWin = (action: 'drag' | 'minimize' | 'maximize' | 'close') => {
+    (window as unknown as { ipc?: { postMessage: (m: string) => void } }).ipc?.postMessage(action);
+  };
+
   return (
-    <header className="header-bar">
+    <header
+      className="header-bar"
+      onMouseDown={(e) => {
+        if (!isDesktop || e.buttons !== 1) return;
+        const target = e.target as HTMLElement | null;
+        if (target?.closest('button, a, input, select, textarea, .tab-pill')) return;
+        if (e.detail >= 2) {
+          sendWin('maximize');
+          return;
+        }
+        const sx = e.clientX;
+        const sy = e.clientY;
+        const onMove = (mv: MouseEvent) => {
+          if (Math.hypot(mv.clientX - sx, mv.clientY - sy) > 4) {
+            cleanup();
+            sendWin('drag');
+          }
+        };
+        const cleanup = () => {
+          window.removeEventListener('mousemove', onMove);
+          window.removeEventListener('mouseup', cleanup);
+        };
+        window.addEventListener('mousemove', onMove);
+        window.addEventListener('mouseup', cleanup, { once: true });
+      }}
+    >
       <div className="header-left">
         <button className="icon-btn" title="Toggle sidebar" aria-label="Toggle sidebar" onClick={onToggleSidebar}>
           <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
@@ -64,20 +94,6 @@ export function HeaderBar({
           </svg>
           <span>zero<span className="brand-dim">harness</span></span>
         </div>
-        {tabs.map((t) => (
-          <div key={t.id} className={`tab-pill${t.id === activeId ? ' active' : ''}`}>
-            <button className="tab-label" onClick={() => onSelectTab(t.id)}>{t.title || 'New session'}</button>
-            {tabs.length > 1 && (
-              <button className="tab-close" aria-label="Close tab" onClick={() => onCloseTab(t.id)}>×</button>
-            )}
-          </div>
-        ))}
-        <button className="icon-btn" title="New session" aria-label="New session" onClick={onNewSession}>
-          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round">
-            <line x1="12" y1="5" x2="12" y2="19" />
-            <line x1="5" y1="12" x2="19" y2="12" />
-          </svg>
-        </button>
       </div>
       <div className="header-right">
         {(updateInfo?.update_available || updatePhase !== 'idle') && (
@@ -133,6 +149,19 @@ export function HeaderBar({
             <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z" />
           </svg>
         </button>
+        {isDesktop && (
+          <div className="win-controls">
+            <button type="button" className="win-btn" title="Minimize" aria-label="Minimize" onClick={() => sendWin('minimize')}>
+              <svg width="11" height="11" viewBox="0 0 12 12"><line x1="2" y1="6" x2="10" y2="6" stroke="currentColor" strokeWidth="1.2" /></svg>
+            </button>
+            <button type="button" className="win-btn" title="Maximize" aria-label="Maximize" onClick={() => sendWin('maximize')}>
+              <svg width="11" height="11" viewBox="0 0 12 12"><rect x="2.2" y="2.2" width="7.6" height="7.6" fill="none" stroke="currentColor" strokeWidth="1.2" /></svg>
+            </button>
+            <button type="button" className="win-btn win-close" title="Close" aria-label="Close" onClick={() => sendWin('close')}>
+              <svg width="11" height="11" viewBox="0 0 12 12"><line x1="2.5" y1="2.5" x2="9.5" y2="9.5" stroke="currentColor" strokeWidth="1.2" /><line x1="9.5" y1="2.5" x2="2.5" y2="9.5" stroke="currentColor" strokeWidth="1.2" /></svg>
+            </button>
+          </div>
+        )}
       </div>
     </header>
   );

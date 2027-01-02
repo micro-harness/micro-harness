@@ -465,8 +465,8 @@ export function Composer({
             </div>
 
             <button
-              className={`pill-btn${!hasSelectedModel ? ' accent' : ''}`}
-              title="Switch provider / model"
+              className={`pill-btn model-pill${!hasSelectedModel ? ' accent' : ''}`}
+              title={hasSelectedModel ? `${modelLabel} (click to switch)` : 'Switch provider / model'}
               onClick={onOpenModels}
             >
               {hasSelectedModel ? `${modelLabel} ▾` : 'Select a model ▾'}
@@ -518,16 +518,9 @@ export function Composer({
               )}
             </div>
 
-            <button
-              className={`pill-btn${genuiEnabled ? ' green' : ''}`}
-              title="Toggle Intelligent UI (OpenUI Lang 1.0 interactive components, charts, calculators, cards & FlowGraph)"
-              onClick={onToggleGenui}
-            >
-              Intelligent UI: {genuiEnabled ? 'ON' : 'OFF'}
-            </button>
           </div>
 
-          <div className="pills">
+          <div className="pills" style={{ flexShrink: 0 }}>
             <input
               ref={fileRef}
               type="file"
@@ -552,6 +545,19 @@ export function Composer({
                 Continue
               </button>
             )}
+            <button
+              type="button"
+              className="icon-btn"
+              title={`Intelligent UI: ${genuiEnabled ? 'ON' : 'OFF'} (click to toggle interactive widgets & charts)`}
+              aria-label="Toggle Intelligent UI"
+              style={genuiEnabled ? { color: 'var(--green)' } : undefined}
+              onClick={onToggleGenui}
+            >
+              <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
+                <path d="M12 3l1.9 4.5L18.5 9l-4.6 1.5L12 15l-1.9-4.5L5.5 9l4.6-1.5L12 3z" />
+                <path d="M19 15l.9 2.1L22 18l-2.1.9L19 21l-.9-2.1L16 18l2.1-.9L19 15z" />
+              </svg>
+            </button>
             <button className="icon-btn" title="Attach image" aria-label="Attach image" onClick={() => fileRef.current?.click()}>
               <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
                 <path d="M21.44 11.05l-9.19 9.19a6 6 0 0 1-8.49-8.49l9.19-9.19a4 4 0 0 1 5.66 5.66l-9.2 9.19a2 2 0 0 1-2.83-2.83l8.49-8.48" />

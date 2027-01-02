@@ -6,12 +6,10 @@ import type { HarnessApi, SettingsData } from '../api';
 
 export type ModalView = null | 'settings' | 'workspace' | 'models' | 'providers' | 'provider_config' | 'extensions' | 'automations';
 
-const NAV_TABS: Array<{ id: Exclude<ModalView, null | 'provider_config'>; label: string }> = [
+const NAV_TABS: Array<{ id: Exclude<ModalView, null | 'provider_config' | 'providers' | 'extensions'>; label: string }> = [
   { id: 'settings', label: 'General' },
   { id: 'workspace', label: 'Workspace' },
   { id: 'models', label: 'Models' },
-  { id: 'providers', label: 'Providers' },
-  { id: 'extensions', label: 'Plugins & MCPs' },
   { id: 'automations', label: 'Automations' },
 ];
 
@@ -92,31 +90,25 @@ export function SettingsModal({
   const activeNav = view === 'provider_config' ? 'providers' : view;
 
   return (
-    <div className="modal-backdrop" onClick={(e) => { if (e.target === e.currentTarget) onNavigate(null); }}>
-      <div className="modal-card modal-split">
-        <nav className="modal-nav">
-          <div className="modal-nav-title">Settings</div>
-          {NAV_TABS.map((t) => (
-            <button
-              key={t.id}
-              className={`modal-nav-item${activeNav === t.id ? ' active' : ''}`}
-              onClick={() => {
-                if (t.id === 'extensions' && onOpenPluginsPage) {
-                  onOpenPluginsPage();
-                  return;
-                }
-                onNavigate(t.id);
-              }}
-            >
-              {t.label}
-            </button>
-          ))}
-        </nav>
-
+    <div className="zh-page-shell" role="region" aria-label="Settings">
+      <div className="modal-card zh-page-card zh-page-centered">
         <div className="modal-pane">
           <div className="modal-header">
-            <h2>{view === 'provider_config' ? `Configure ${cfgProv?.name ?? ''}` : NAV_TABS.find((t) => t.id === activeNav)?.label}</h2>
+            <h2>{view === 'provider_config' ? `Configure ${cfgProv?.name ?? ''}` : NAV_TABS.find((t) => t.id === activeNav)?.label ?? 'Settings'}</h2>
             <button className="icon-btn" aria-label="Close" onClick={() => onNavigate(null)}>×</button>
+          </div>
+          <div className="zh-page-tabs" role="tablist">
+            {NAV_TABS.map((t) => (
+              <button
+                key={t.id}
+                role="tab"
+                aria-selected={activeNav === t.id}
+                className={`zh-page-tab${activeNav === t.id ? ' active' : ''}`}
+                onClick={() => onNavigate(t.id)}
+              >
+                {t.label}
+              </button>
+            ))}
           </div>
 
           {view === 'settings' && settings && (

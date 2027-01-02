@@ -296,9 +296,10 @@ export function BrowserPanel({
     sendWs({ action: 'mouse', type: 'mouseMoved', x: pt.x, y: pt.y, button: 'none', buttons: e.buttons });
   };
 
-  const handleWheel = (e: React.WheelEvent<HTMLDivElement>) => {
+  const handleWheel = useCallback((e: WheelEvent) => {
     if (!liveState?.active) return;
     e.preventDefault();
+    e.stopPropagation();
     const pt = mapPointer(e.clientX, e.clientY);
     const acc = scrollAccumRef.current;
     acc.dx += e.deltaX;
@@ -320,7 +321,14 @@ export function BrowserPanel({
         }
       }
     });
-  };
+  }, [api, liveState?.active, mapPointer, sendWs]);
+
+  useEffect(() => {
+    const el = viewportRef.current;
+    if (!el) return;
+    el.addEventListener('wheel', handleWheel, { passive: false });
+    return () => el.removeEventListener('wheel', handleWheel);
+  }, [handleWheel]);
 
   const handleKeyDown = (e: React.KeyboardEvent<HTMLDivElement>) => {
     if (!liveState?.active) return;
@@ -426,7 +434,6 @@ export function BrowserPanel({
         onMouseDown={handleMouseDown}
         onMouseUp={handleMouseUp}
         onMouseMove={handleMouseMove}
-        onWheel={handleWheel}
         onKeyDown={handleKeyDown}
         onContextMenu={(e) => { if (liveState?.active) e.preventDefault(); }}
         title={liveState?.active ? 'Click, drag, scroll, hover, or type directly inside the page' : undefined}

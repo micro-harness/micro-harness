@@ -54,6 +54,7 @@ Read `<skill_dir>/references/examples.md` with `read_file`.
 For a local `stdio` connector, use `write_file` with the resolved `<zh_dir>` path:
 - `<zh_dir>/connectors/<slug>/mcp_server.py`:
   - Copy `load_env_secret` and `run_stdio_loop` from `<skill_dir>/references/examples.md` (includes UTF-8 `reconfigure` for Windows, `User-Agent: ZeroHarness-MCP/1.0`, and `HTTPError` body reporting).
+  - **Always include `page` + `per_page` on list/search tools** so large accounts (>100 items) can paginate completely, and **always use `args.get(...)` with clear `ValueError` messages** instead of `args["key"]` (which leaks raw `KeyError` strings).
   - **Create a tool for every core action** of the service on the first run (do not stop at 2 toy tools—cover read, list, search, get, create, update, delete, reply/send actions supported by the chosen auth method).
   - Give every tool a **rich, specific `description`** (including required IDs, pagination/format hints, and prerequisites like "Call `list_projects` first to get `project_id`") so `/<slug>` slash commands and `tool_search` work accurately without needing a separate `SKILL.md`.
   - Clearly separate `read_only_tools` (`list_*`, `get_*`, `search_*`) from `write_delete_tools` (`create_*`, `update_*`, `delete_*`, `send_*`, `reply_*`).
@@ -89,4 +90,10 @@ For `stdio` servers, run a real JSON-RPC handshake + `tools/list` + one safe rea
 ```bash
 python -c "import json, pathlib, subprocess, sys; srv=pathlib.Path.home()/'.zeroharness'/'connectors'/'<slug>'/'mcp_server.py'; msgs=[{'jsonrpc':'2.0','id':1,'method':'initialize','params':{}},{'jsonrpc':'2.0','method':'notifications/initialized'},{'jsonrpc':'2.0','id':2,'method':'tools/list','params':{}}]; p=subprocess.run([sys.executable, str(srv)], input='\n'.join(json.dumps(m) for m in msgs)+'\n', text=True, capture_output=True, timeout=15); print(p.stdout); print('STDERR:', p.stderr)"
 ```
-Also run one safe read-only `tools/call` (without printing any secret) to confirm authentication works against the live API. Then tell the user the connector is ready in **Plugins -> Connectors & MCPs**.
+### 7. Multi-Account Support via Slash Commands
+Users can add, list, or switch accounts on an existing connector using `/connector add-account <slug> [label]` or `/<slug> add-account [label]`, `/<slug> use-account <label>`, `/<slug> accounts`:
+1. Read `<zh_dir>/connectors/<slug>/spec.json` and `mcp_server.py`.
+2. Choose a normalized account slug (e.g., `work`, `personal`, `client2`; if none provided, ask with `ask_user` or default to `account2`).
+3. Capture the new account's secret(s) via `ask_secret` using `<ENV_KEY>__<ACCOUNT_SLUG_UPPER>` (e.g., `DEVTO_API_KEY__WORK`) in `~/.zeroharness/.env`.
+4. Update `spec.json` with `"accounts": {"default": "<ENV_KEY>", "<acct>": "<ENV_KEY>__<ACCT>"}` and `"active_account": "<acct>"` (or keep `"default"`), and update `mcp_server.py` so `load_env_secret()` resolves `args.get("account")` -> `spec["accounts"]` -> `spec["active_account"]` -> default `ENV_KEY`.
+5. Add optional `"account": {"type": "string"}` to tool schemas (plus `list_accounts` / `switch_account` tools if helpful), re-run `register_connector.py`, and verify the new account live.
